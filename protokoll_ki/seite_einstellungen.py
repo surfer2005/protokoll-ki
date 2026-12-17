@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QRadioButton, QScrollArea, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
+from .ui_gemeinsam import brechbar
 from . import ausgabe, autostart, heimnetz, netzwache
 from .aussehen import farbe, primaer, ton
 from .einstellungen import ORDNER, modelle_verfuegbar
@@ -258,7 +259,7 @@ class EinstellungenSeite(QWidget):
         st = self.zugang.stand()
         self.fehler.setText(st.get("fehler") or "")
         adr = self.zugang.adressen()
-        self.adresse.setText("Adresse: " + " oder ".join(f"<code>{a}</code>" for a in adr) +
+        self.adresse.setText("Adresse: " + " oder ".join(f"<code>{brechbar(a)}</code>" for a in adr) +
                              (" · HTTPS mit eigenem Zertifikat (einmal auf dem PC einspielen) – nötig für Mikrofon und Kamera." if e["https"] else ""))
         ohne = e["anmeldung"] == "ohne"
         self.anm_hinweis.setText(
@@ -338,9 +339,14 @@ class EinstellungenSeite(QWidget):
         z.addWidget(self.sprache); z.addSpacing(30); z.addWidget(QLabel("Aussehen"))
         g = QButtonGroup(self)
         for key, n in (("hell", "Hell"), ("system", "Wie macOS"), ("dunkel", "Dunkel")):
-            b = QToolButton(); b.setText(n); b.setCheckable(True); b.setChecked(self.cfg.get("aussehen", "system") == key)
+            b = QToolButton(); b.setText(n); b.setCheckable(True); b.setProperty("chip", "true"); b.setCursor(Qt.PointingHandCursor); b.setChecked(self.cfg.get("aussehen", "system") == key)
             b.clicked.connect(lambda _=False, key=key: (self._setzen(aussehen=key), self.aussehen_gewaehlt.emit(key))); g.addButton(b); z.addWidget(b)
         z.addStretch(); kv.addLayout(z)
+        zz, self.vorlade_sch, _ = schalter_zeile(
+            "Modell beim Start der App laden", "An: das Modell lädt im Hintergrund, sobald die App aufgeht – die erste Antwort kommt ohne "
+            "„Modell wird vorbereitet …“. Belegt dafür ab dem Start rund 6 GB Arbeitsspeicher.", self.cfg.get("modell_beim_start", True) is not False,
+            lambda an: self._setzen(modell_beim_start=an))
+        kv.addWidget(zz)
         zz, self.dienst_sch, self.dienst_text = schalter_zeile(
             "Ablage im Hintergrund laufen lassen", "", autostart.dienst_an(), self._dienst)
         kv.addWidget(zz)

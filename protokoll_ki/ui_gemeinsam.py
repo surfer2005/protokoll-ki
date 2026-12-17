@@ -1,7 +1,9 @@
 """Gemeinsame Bausteine der Oberfläche (aus KAI KI übernommen): Seitenleiste mit Seiten, Seitenrahmen, kleine Helfer."""
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+import re
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea,
+from PySide6.QtWidgets import (QFrame, QLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea,
                                QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .aussehen import MODI, symbol, ton
@@ -141,6 +143,81 @@ class Hauptbereich(QWidget):
 
     def stand_setzen(self, text: str, farbe: str) -> None:
         self.punkt.setStyleSheet(f"color:{farbe}"); self.stand.setText(text)
+
+
+class Fliesszeile(QLayout):
+    """Bausteine nebeneinander, die bei schmalem Fenster in die nächste Zeile rutschen (Chips) — statt das Fenster breiter zu machen
+    (Peter 17.12.: im Chat musste man scrollen, die Vorschläge zwangen das Fenster auf über 1.300 Pixel)."""
+
+    def __init__(self, parent=None, abstand: int = 6):
+        super().__init__(parent); self._teile = []; self._abstand = abstand; self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._teile.append(item)
+
+    def count(self):
+        return len(self._teile)
+
+    def itemAt(self, i):
+        return self._teile[i] if 0 <= i < len(self._teile) else None
+
+    def takeAt(self, i):
+        return self._teile.pop(i) if 0 <= i < len(self._teile) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, breite):
+        return self._legen(QRect(0, 0, breite, 0), nur_messen=True)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect); self._legen(rect, nur_messen=False)
+
+    def sizeHint(self):
+        return self.minimumSize()
+
+    def minimumSize(self):
+        s = QSize()
+        for t in self._teile:
+            s = s.expandedTo(t.minimumSize())
+        return s
+
+    def _legen(self, rect, nur_messen):
+        x, y, zeile = rect.x(), rect.y(), 0
+        for t in self._teile:
+            w = t.sizeHint()
+            if x + w.width() > rect.right() + 1 and zeile > 0:
+                x = rect.x(); y += zeile + self._abstand; zeile = 0
+            if not nur_messen:
+                t.setGeometry(QRect(QPoint(x, y), w))
+            x += w.width() + self._abstand; zeile = max(zeile, w.height())
+        return y + zeile - rect.y()
+
+
+class _HoeheFolgt(QObject):
+    """Ereignisfilter: ein umbrechender Text neben einem festen Baustein (z. B. dem QR-Code) bekommt beim Verkleinern die Höhe, die er
+    bei seiner Breite braucht — sonst schneidet Qt ihn unten ab (Peter 17.12.: Schritt 4 auf „Scannen“ fehlte)."""
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Resize:
+            h = obj.heightForWidth(obj.width())
+            if h > 0 and obj.minimumHeight() != h:
+                obj.setMinimumHeight(h)
+        return False
+
+
+def hoehe_folgt(label) -> None:
+    f = _HoeheFolgt(label); label.installEventFilter(f); label._hoehe_folgt = f
+
+
+def brechbar(t) -> str:
+    """Pfade, Adressen, Dateinamen in der Oberfläche: HTML-sicher und an / . - _ : umbrechbar (Peter 17.12.: lange Pfade/Adressen machten
+    Seiten breiter als das Fenster – rechts abgeschnitten, man musste scrollen)."""
+    import html as _h
+    return re.sub(r"([/\\._:\-@?=])", "\\1\u200b", _h.escape(str(t or "")))
 
 
 def seite(titel: str, untertitel: str, inhalt: QWidget, rollen: bool = True, breite: int = 880) -> QWidget:

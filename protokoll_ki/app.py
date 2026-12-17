@@ -63,6 +63,7 @@ class Fenster(QMainWindow):
         self.zugang.anwenden()
         self.stand_unten()
         self._beobachten_wenn_noetig()
+        self._modell_vorladen()
         self.leiste = None
         self._menueleiste()
         w = QFileSystemWatcher([str(ORDNER)]); w.directoryChanged.connect(lambda _p: self._oeffnen_wunsch()); self._w = w
@@ -72,6 +73,23 @@ class Fenster(QMainWindow):
                 autostart.dienst_setzen(True)          # Pfad der App nachziehen (verschoben/neue Fassung)
             except OSError:
                 pass
+
+    # ---------- Modelle ----------
+    def _modell_vorladen(self):
+        """Einstellungen → Allgemein → „Modell beim Start der App laden“ (Vorgabe an, Peter 17.12.): im Hintergrund starten, damit die erste
+        Antwort nicht auf „Modell wird vorbereitet …“ wartet. Liegt das Modell noch nicht auf dem Mac, passiert nichts (kein Download)."""
+        if self.cfg.get("modell_beim_start", True) is False:
+            return
+        def los():
+            from . import modelle
+            try:
+                e = self.engine_holen()
+                if not modelle.auf_dem_mac(f"llm:{e.modell_key}"):
+                    return                                  # noch nicht geladen → nichts melden, der Chat sagt es beim Senden
+                self.engine_gestartet()
+            except Exception as ex:  # noqa: BLE001 — Vorladen ist nur Bequemlichkeit; der Chat startet sonst beim ersten Senden
+                self.bote.meldung.emit(f"Modell nicht vorgeladen: {ex}")
+        threading.Thread(target=los, name="modell-vorladen", daemon=True).start()
 
     # ---------- Modelle ----------
     def engine_holen(self):
@@ -162,14 +180,17 @@ class Fenster(QMainWindow):
                               ("einstellungen", seite(n["einstellungen"], "", self.einst, rollen=False, breite=1000), True)):
             self.seiten[key] = self.haupt.addTab(w, n[key], SYMBOL[key], unten=unten)
         self.haupt.zusatz(self.chat.liste)
+        # Chat in der Seitenleiste angeklickt → immer zur Seite „Chat“ springen, egal wo man gerade ist (Peter 17.12.)
+        self.chat.liste.oeffnen.connect(lambda _gid: self.zeigen("chat")); self.chat.liste.neu.connect(lambda: self.zeigen("chat"))
         self.haupt.modus_gewaehlt.connect(self.aussehen)
         self.unten = QLabel(""); self.unten.setObjectName("marke_klein")
         self.setCentralWidget(self.haupt)
         # Verbindungen der Seiten
-        self.chat.entwurf_oeffnen.connect(lambda pid: (self.neu.oeffnen(pid), self.zeigen("neu")))
-        self.chat.versand_oeffnen.connect(lambda pid, weg: (self.neu.oeffnen(pid, weg), self.zeigen("neu")))
-        self.liste.oeffnen.connect(lambda pid: (self.neu.oeffnen(pid), self.zeigen("neu")))
-        self.liste.neu.connect(lambda: (self.neu.neu(), self.zeigen("neu")))
+        self.chat.entwurf_oeffnen.connect(lambda pid: (self.neu.herkunft_setzen("chat"), self.neu.oeffnen(pid), self.zeigen("neu")))
+        self.chat.versand_oeffnen.connect(lambda pid, weg: (self.neu.herkunft_setzen("chat"), self.neu.oeffnen(pid, weg), self.zeigen("neu")))
+        self.liste.oeffnen.connect(lambda pid: (self.neu.herkunft_setzen(None), self.neu.oeffnen(pid), self.zeigen("neu")))
+        self.liste.neu.connect(lambda: (self.neu.herkunft_setzen(None), self.neu.neu(), self.zeigen("neu")))
+        self.neu.zum_chat.connect(lambda: (self.neu.herkunft_setzen(None), self.zeigen("chat")))
         self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
         self.ablage_seite.zum_scannen.connect(lambda: self.zeigen("scan"))
         self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
@@ -192,6 +213,7 @@ class Fenster(QMainWindow):
         name = aussehen_anwenden(QApplication.instance(), modus)
         self.haupt.symbole_auffrischen(modus)
         self.chat.aussehen_auffrischen()
+        self.neu.stepper_zeichnen()
         if speichern_:
             self.cfg["aussehen"] = modus; speichern(self.cfg)
         return name

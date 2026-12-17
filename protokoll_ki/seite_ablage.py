@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame
                                QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
+from .ui_gemeinsam import brechbar
 from . import ablage as ab
 from .ablage_dienst import neuer_eingang, pfad_aufloesen
 from .aussehen import farbe, primaer, ton
@@ -26,7 +27,7 @@ class AblageSeite(QWidget):
         self.edit = None
         self.regel_vorschlag = None
         v = QVBoxLayout(self)
-        v.addWidget(leise("Die App beobachtet Eingangsordner, liest neue PDFs und Bilder, benennt sie um und legt sie ab – wie Hazel, aber "
+        v.addWidget(leise("Die App beobachtet Eingangsordner, liest neue Dokumente (PDF, Bilder, Office, Mac, Mails …), benennt sie um und legt sie ab – wie Hazel, aber "
                           "die KI liest den Inhalt. Alles auf diesem Mac."))
         self.eingaenge = QVBoxLayout(); v.addLayout(self.eingaenge)
         z = QHBoxLayout()
@@ -61,7 +62,7 @@ class AblageSeite(QWidget):
             weg = QPushButton("Entfernen"); weg.clicked.connect(lambda _=False, e=e: self.eingang_weg(e)); kopf.addWidget(weg)
             kv.addLayout(kopf)
             da = pfad_aufloesen(e["pfad"]).is_dir()
-            kv.addWidget(leise(f"{e.get('ort', '')} · <code>{e['pfad']}</code> · PDF, JPG, PNG, HEIC" + ("" if da else " · <b>Ordner nicht erreichbar</b>")))
+            kv.addWidget(leise(f"{e.get('ort', '')} · <code>{brechbar(e['pfad'])}</code> · PDF, Bilder, Office, Pages/Numbers/Keynote, LibreOffice, Mails, XML" + ("" if da else " · <b>Ordner nicht erreichbar</b>")))
             sz = QHBoxLayout(); sch = Schalter("Automatisch ablegen"); sch.setChecked(bool(e.get("auto")))
             sch.toggled.connect(lambda an, e=e: self._setzen(e, auto=an))
             text = QLabel("<b>Automatisch ablegen</b><br>" + ("Sichere Treffer (ab 80 %) legt die App selbst ab. Unsichere bleiben als Vorschlag."
@@ -125,7 +126,7 @@ class AblageSeite(QWidget):
         if self.regel_vorschlag:
             k, kv = karte()
             r = self.regel_vorschlag
-            kv.addWidget(QLabel(f"Abgelegt. Daraus eine Regel machen? <b>{ab.regel_text(r)}</b> → <code>{r['ziel']}</code>"))
+            kv.addWidget(QLabel(f"Abgelegt. Daraus eine Regel machen? <b>{ab.regel_text(r)}</b> → <code>{brechbar(r['ziel'])}</code>"))
             z = QHBoxLayout(); ja = QPushButton("Regel anlegen"); primaer(ja); nein = QPushButton("Nein")
             ja.clicked.connect(self._regel_ja); nein.clicked.connect(lambda: (setattr(self, "regel_vorschlag", None), self.auffrischen()))
             z.addWidget(ja); z.addWidget(nein); z.addStretch(); kv.addLayout(z); self.vs_lay.addWidget(k)
@@ -143,25 +144,35 @@ class AblageSeite(QWidget):
             k, kv = karte()
             if int(x.get("sicher") or 0) < 60:
                 k.setStyleSheet(k.styleSheet().replace(farbe("linie"), "#C9A227"))
-            kopf = QHBoxLayout(); kopf.addWidget(QLabel(f"<b><code>{Path(x['datei']).name}</code></b>")); kopf.addStretch()
+            kopf = QHBoxLayout(); dn = QLabel(f"<b><code>{brechbar(Path(x['datei']).name)}</code></b>"); dn.setWordWrap(True); kopf.addWidget(dn, 1)
             kopf.addWidget(QLabel(f"sicher {x.get('sicher', 0)} %")); kv.addLayout(kopf)
+            d = x.get("doppelt")
+            if d:
+                dl = QLabel(("⚠ " if d.get("art") == "exakt" else "⚠ ") + d.get("text", "")); dl.setWordWrap(True); dl.setObjectName("doppelt")
+                kv.addWidget(dl)
             e = x.get("erkennung") or {}
             erkannt = ("<span style='background:#FFF3B0;color:#222'>? – bitte zuordnen</span>" if not ab.bekannt(e.get("art")) else
                        " · ".join(str(e.get(k)) for k in ("art", "absender", "datum", "nummer", "betrag") if ab.bekannt(e.get(k))))
             kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Erkannt</span><br>{erkannt}"))
-            kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Neuer Name</span><br><code>{x['name']}</code>"))
+            nn = QLabel(f"<span style='color:{farbe('leise')}'>Neuer Name</span><br><code>{brechbar(x['name'])}</code>"); nn.setWordWrap(True); kv.addWidget(nn)
             if self.edit == x["id"]:
                 cb = QComboBox(); cb.setEditable(True); cb.addItem(""); cb.addItems(ziele); cb.setCurrentText(x.get("ziel") or "")
                 ok = QPushButton("Übernehmen"); ok.clicked.connect(lambda _=False, x=x, cb=cb: self._ablegen(x, cb.currentText().strip()))
                 z = QHBoxLayout(); z.addWidget(QLabel("Zielordner")); z.addWidget(cb, 1); z.addWidget(ok); kv.addLayout(z)
             else:
-                kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Zielordner</span><br>" + (f"<code>{x['ziel']}</code>" if x.get("ziel")
+                kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Zielordner</span><br>" + (f"<code>{brechbar(x['ziel'])}</code>" if x.get("ziel")
                                     else "<span style='background:#FFF3B0;color:#222'>? – bitte wählen</span>")))
             kv.addWidget(leise(f"Warum: {x.get('wie', '')}"))
             z = QHBoxLayout()
-            b = QPushButton("Ablegen"); primaer(b); b.setEnabled(bool(x.get("ziel"))); b.clicked.connect(lambda _=False, x=x: self._ablegen(x, None))
+            if d:
+                dl_ = QPushButton("Duplikat löschen"); primaer(dl_); dl_.clicked.connect(lambda _=False, x=x: self._duplikat_loeschen(x))
+                z.addWidget(dl_)
+            b = QPushButton("Trotzdem ablegen" if d else "Ablegen")
+            if not d:
+                primaer(b)
+            b.setEnabled(bool(x.get("ziel"))); b.clicked.connect(lambda _=False, x=x: self._ablegen(x, None))
             ae = QPushButton("Ziel ändern"); ae.clicked.connect(lambda _=False, x=x: (setattr(self, "edit", x["id"]), self.auffrischen()))
-            ue = QPushButton("Überspringen"); ue.clicked.connect(lambda _=False, x=x: (self.a.ueberspringen(x["id"]), self.auffrischen()))
+            ue = QPushButton("Liegen lassen" if d else "Überspringen"); ue.clicked.connect(lambda _=False, x=x: (self.a.ueberspringen(x["id"]), self.auffrischen()))
             an = QPushButton("Datei ansehen"); an.clicked.connect(lambda _=False, x=x: self._ansehen(x["datei"]))
             for w_ in (b, ae, ue, an):
                 z.addWidget(w_)
@@ -183,6 +194,16 @@ class AblageSeite(QWidget):
             QMessageBox.warning(self, "Ablegen", str(ex)); return
         self.edit = None
         self.regel_vorschlag = regel
+        self.auffrischen()
+
+    def _duplikat_loeschen(self, x):
+        if QMessageBox.question(self, "Duplikat löschen", f"„{Path(x['datei']).name}“ in den Papierkorb legen?\n"
+                                "Im Verlauf lässt sich das rückgängig machen.") != QMessageBox.Yes:
+            return
+        try:
+            self.a.duplikat_loeschen(x["id"], wer=self.wer)
+        except (OSError, KeyError) as ex:
+            QMessageBox.warning(self, "Duplikat löschen", str(ex)); return
         self.auffrischen()
 
     def _alle(self):

@@ -34,7 +34,7 @@ from . import modelle
 LEER = ("## Hallo!\n\nFrag mich etwas – oder nimm eine Besprechung auf und sag einfach „Protokoll erstellen“.\n\n"
         "*Das Modell startet beim ersten Senden von selbst (das erste Mal dauert etwas).*")
 MARKIERUNG = "Alles läuft auf diesem Mac. Der Ton wird gelöscht, sobald die Abschrift fertig ist."
-VORSCHLAEGE = ["Protokoll erstellen", "Kurz zusammenfassen", "Welche Aufgaben wurden vergeben?", "Was ist heute reingekommen?"]
+VORSCHLAEGE = ["Protokoll erstellen", "Mail-Notiz erstellen", "Kurz zusammenfassen", "Welche Aufgaben wurden vergeben?", "Was ist heute reingekommen?"]
 TITEL_FRAGE = ("Gib diesem Gespräch einen kurzen deutschen Titel aus höchstens sechs Wörtern. Antworte nur mit dem Titel, ohne "
                "Anführungszeichen.\n\nFrage: {frage}\n\nAntwort: {antwort}")
 
@@ -105,6 +105,16 @@ def verlauf_html(nachrichten: list, laufend: str | None = None, spricht: int | N
                          f'<span style="color:{farbe("leise")}">Vorlage „{html.escape(e.get("vorlage", ""))}“ · mit deinem Briefpapier</span><br>'
                          f'<a href="entwurf:{html.escape(e.get("id", ""))}" style="color:{farbe("primaer")};font-weight:700;text-decoration:none">'
                          f'Entwurf öffnen und prüfen →</a></td></tr></table>')
+            continue
+        if m["role"] == "assistant" and m.get("mail"):
+            ml = m["mail"]
+            teile.append(f'<p>{html.escape(m["content"])}</p>')
+            text = html.escape(ml.get("text", "")).replace("\n", "<br>")
+            teile.append(f'<table cellpadding="10" cellspacing="0" style="background-color:{farbe("flaeche2")};margin-bottom:10px"><tr><td>'
+                         f'<b>Mail-Notiz</b> · Betreff: {html.escape(ml.get("betreff", "") or "–")}<br><br>{text}<br><br>'
+                         f'<a href="mailsenden:{i}" style="color:{farbe("primaer")};font-weight:700;text-decoration:none">Senden per E-Mail →</a>'
+                         f'&nbsp;&nbsp;&nbsp;&nbsp;<a href="wasenden:{i}" style="color:{farbe("primaer")};font-weight:700;text-decoration:none">'
+                         f'Senden per WhatsApp →</a></td></tr></table>')
             continue
         if m["role"] == "user":
             anh = f"📎 {html.escape(m['anhang'])}<br>" if m.get("anhang") else ""
@@ -182,9 +192,9 @@ class ChatFenster(QWidget):
         self.titel = QLabel("Neuer Chat"); self.titel.setObjectName("chattitel")
         self.markierung = QLabel(MARKIERUNG); ton(self.markierung, "leise")
         kt.addWidget(self.titel); kt.addWidget(self.markierung)
-        self.umb_knopf = QToolButton(); self.umb_knopf.setText("Umbenennen"); self.umb_knopf.setCursor(Qt.PointingHandCursor)
+        self.umb_knopf = QToolButton(); self.umb_knopf.setText("Umbenennen"); self.umb_knopf.setCursor(Qt.PointingHandCursor); self.umb_knopf.setProperty("chip", "true")
         self.umb_knopf.clicked.connect(lambda: self.gid and self.liste.umbenennen(self.gid))
-        self.loe_knopf = QToolButton(); self.loe_knopf.setText("Löschen"); self.loe_knopf.setCursor(Qt.PointingHandCursor)
+        self.loe_knopf = QToolButton(); self.loe_knopf.setText("Löschen"); self.loe_knopf.setCursor(Qt.PointingHandCursor); self.loe_knopf.setProperty("chip", "true"); self.loe_knopf.setProperty("gefahr", "true")
         self.loe_knopf.clicked.connect(lambda: self.gid and self.liste.loeschen(self.gid))
         # Antwort-Modell des Chats (0.1.27): nur Geladenes; ein eigenes nur, wenn es neben dem KAI-Modell Platz hat. Ab 0.1.35 steht das
         # Feld unter Einstellungen → Chat (die App setzt es dort ein) — die Logik bleibt hier, beim Chat.
@@ -210,12 +220,12 @@ class ChatFenster(QWidget):
         self.aufnahme_karte.gestartet.connect(self._aufnahme_laeuft); self.aufnahme_karte.fertig.connect(self._abschrift_fertig)
         self.aufnahme_karte.abgebrochen.connect(lambda: (self.aufnahme_karte.hide(), self.aufn_knopf.setEnabled(True)))
         lay.addWidget(self.aufnahme_karte)
-        chips = QHBoxLayout(); chips.setSpacing(6)
+        from .ui_gemeinsam import Fliesszeile
+        chips_w = QWidget(); chips = Fliesszeile(chips_w)
         for v in VORSCHLAEGE:
-            b = QToolButton(); b.setText(v); b.setCursor(Qt.PointingHandCursor); b.setObjectName("chip")
+            b = QToolButton(); b.setText(v); b.setCursor(Qt.PointingHandCursor); b.setProperty("chip", "true")
             b.clicked.connect(lambda _=False, v=v: self.vorschlag(v)); chips.addWidget(b)
-        chips.addStretch()
-        lay.addLayout(chips)
+        lay.addWidget(chips_w)
         # Eingabefeld wie in KAI: abgerundet, + links, Mikrofon und Senden rechts
         self.feld = QFrame(); self.feld.setObjectName("feld")
         zeile = QHBoxLayout(self.feld); zeile.setContentsMargins(8, 5, 6, 5); zeile.setSpacing(6)
@@ -224,17 +234,24 @@ class ChatFenster(QWidget):
         self.eingabe.setFrameShape(QFrame.NoFrame); self.eingabe.senden.connect(self.senden)
         self.eingabe.textChanged.connect(self.hoehe_anpassen)
         self.aufnahme_text = QLabel(""); self.aufnahme_text.hide()
-        self.mikro = rund("", "Diktieren — sprechen statt tippen (Mikrofon)"); self.mikro.setIconSize(QSize(18, 18)); self.mikro.clicked.connect(self.mikro_klick)
+        self.mikro = rund("", "Diktieren mit der App (bleibt auf diesem Mac) – oder F5 für das Diktieren von macOS"); self.mikro.setIconSize(QSize(18, 18)); self.mikro.clicked.connect(self.mikro_klick)
         self.mikro.setVisible(self.mikro_an())          # Einstellungen → Chat → Mikrofon (0.1.35)
         self.senden_knopf = rund("↑", "Senden"); self.senden_knopf.setObjectName("senden"); self.senden_knopf.clicked.connect(self.senden_oder_stopp)
         self.aufn_knopf = QToolButton(); self.aufn_knopf.setText("● Aufnehmen"); self.aufn_knopf.setCursor(Qt.PointingHandCursor)
         self.aufn_knopf.setObjectName("aufnehmen")
         self.aufn_knopf.setToolTip("Besprechung oder Telefonat aufnehmen — danach „Protokoll erstellen“")
         self.aufn_knopf.clicked.connect(self.aufnahme_fragen)
-        zeile.addWidget(self.plus, 0, Qt.AlignBottom); zeile.addWidget(self.aufn_knopf, 0, Qt.AlignBottom)
+        zeile.addWidget(self.plus, 0, Qt.AlignBottom)
         zeile.addWidget(self.eingabe, 1); zeile.addWidget(self.aufnahme_text, 1)
         zeile.addWidget(self.mikro, 0, Qt.AlignBottom); zeile.addWidget(self.senden_knopf, 0, Qt.AlignBottom)
         lay.addWidget(self.feld)
+        # Unter dem Eingabefeld (Klick-Dummy): „● Aufnehmen“ für Besprechung/Telefonat, daneben kurz, was danach kommt
+        unten = QHBoxLayout(); unten.setContentsMargins(4, 2, 0, 0); unten.setSpacing(10)
+        unten.addWidget(self.aufn_knopf)
+        self.aufn_info = QLabel("Besprechung oder Telefonat aufnehmen – danach „Protokoll erstellen“"); ton(self.aufn_info, "leise")
+        self.aufn_info.setWordWrap(True)
+        unten.addWidget(self.aufn_info, 1)
+        lay.addLayout(unten)
         self.hinweis = QLabel(""); ton(self.hinweis, "leise"); self.hinweis.setWordWrap(True)
         lay.addWidget(self.hinweis)
         # Vorlesen (0.1.34): keine Leiste unten mehr — „Vorlesen“ steht unter jeder Antwort im Verlauf (feste Stimme)
@@ -246,17 +263,8 @@ class ChatFenster(QWidget):
     def stil(self, rot: bool):
         """Eingabefeld wie in der Claude-App: abgerundete Karte, Farben aus dem aktuellen Modus (hell/dunkel)."""
         self._rot = rot
-        rand = farbe("rot") if rot else farbe("linie_stark")
-        self.feld.setStyleSheet(f"""
-            QFrame#feld {{ border: 1px solid {rand}; border-radius: 22px; background: {farbe('flaeche')}; }}
-            QPlainTextEdit {{ background: transparent; border: none; font-size: 14px; color: {farbe('text')}; }}
-            QToolButton {{ border: none; border-radius: 17px; font-size: 17px; background: transparent; color: {farbe('leise')}; }}
-            QToolButton:hover {{ background: {farbe('flaeche2')}; }}
-            QToolButton#senden {{ background: {farbe('primaer')}; color: {farbe('primaer_text')}; font-weight: bold; }}
-            QToolButton#senden:disabled {{ background: {farbe('primaer_weich')}; color: {farbe('blass')}; }}
-            QToolButton#rot {{ background: {farbe('rot')}; color: {farbe('flaeche')}; }}
-            QToolButton#aufnehmen {{ font-size: 13px; padding: 0 10px; border: 1px solid {farbe('linie_stark')}; color: {farbe('rot')}; }}
-        """)
+        self.feld.setProperty("rot", "true" if rot else "false")
+        self.feld.style().unpolish(self.feld); self.feld.style().polish(self.feld)
 
     def aussehen_auffrischen(self):
         """Nach dem Umschalten Hell/Dunkel: Eingabefeld, Symbole und Verlauf (Sprechblasen) neu einfärben."""
@@ -266,7 +274,6 @@ class ChatFenster(QWidget):
 
     def symbole_auffrischen(self):
         self.mikro.setIcon(QIcon() if self.aufnahme else symbol("mikro", "leise", 18))
-        ton(self.loe_knopf, "rot")
         # Lautsprecher für „Vorlesen“ unter den Antworten (Bild im Verlauf, in der Farbe des Modus)
         self._lautsprecher = symbol("lautsprecher", "primaer", 15).pixmap(30, 30).toImage()
 
@@ -431,6 +438,15 @@ class ChatFenster(QWidget):
         self._tokens = (ein, aus, sek)
 
     def antwort_fertig(self, text: str, fehler: str):
+        if text.startswith("\x00mail:") or fehler.startswith("Mail-Notiz ging nicht"):
+            self.laeuft = False; self.hinweis.setText(fehler)
+            if text:
+                from .mailnotiz import zerlegen
+                self._sagen("Hier ist die Mail-Notiz. Prüfe sie und wähle, wie sie raus soll – „Senden“ drückst du im Mailprogramm bzw. in WhatsApp.",
+                            mail=zerlegen(text.split(":", 1)[1]))
+            else:
+                self.verlauf_zeigen()
+            return
         if text.startswith("\x00entwurf:") or (fehler.startswith("Entwurf ging nicht") and not getattr(self, "_schluessel", None)):
             self.laeuft = False; self.hinweis.setText(fehler)
             if text:
@@ -507,6 +523,8 @@ class ChatFenster(QWidget):
             self.protokoll_erstellen(url.path()); return
         if url.scheme() == "entwurf":
             self.entwurf_oeffnen.emit(url.path()); return
+        if url.scheme() in ("mailsenden", "wasenden"):
+            self.mailnotiz_senden(url.path(), "mail" if url.scheme() == "mailsenden" else "whatsapp"); return
         if url.scheme() != "vorlesen":
             if url.scheme() in ("http", "https"):
                 QDesktopServices.openUrl(url)
@@ -680,6 +698,8 @@ class ChatFenster(QWidget):
         if a["art"] == "chat":
             return False
         self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
+        if a["art"] == "mailnotiz":
+            self.mailnotiz_erstellen(text); return True
         if a["art"] == "protokoll":
             if self.werkbank is None:
                 self._sagen("Protokolle sind hier nicht verfügbar."); return True
@@ -718,6 +738,39 @@ class ChatFenster(QWidget):
         else:
             self._sagen("Gefunden:\n" + "\n".join(f"- {t['ziel']}/{t['name']}" + (f" ({t['hinweis']})" if t["hinweis"] else "") for t in treffer))
         return True
+
+    def mailnotiz_erstellen(self, bitte: str):
+        """Mail-Notiz (Peter 17.12., Variante 1): die KI schreibt aus Abschrift bzw. Gespräch eine kurze Mail mit Betreff."""
+        from . import mailnotiz
+        engine = self.engine_holen()
+        if not engine or (not engine.bereit() and not modelle.auf_dem_mac(f"llm:{engine.modell_key}")):
+            self._sagen("Dafür brauche ich das Modell – es liegt noch nicht auf diesem Mac (Einstellungen → Allgemein → Modelle)."); return
+        if not mailnotiz.quelle(self.nachrichten, bitte) and len(bitte) < 60:
+            self._sagen("Worum soll es in der Mail gehen? Schreib ein paar Stichworte oder nimm eine Besprechung auf („● Aufnehmen“) – "
+                        "dann sag „Mail-Notiz erstellen“."); return
+        nachr = mailnotiz.auftrag(self.nachrichten[:-1], bitte)
+        self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac schreibt die Mail …"); self.verlauf_zeigen("")
+
+        def los():
+            try:
+                if not engine.bereit():
+                    self.bote.hinweis.emit(f"{engine.modell_name} wird gestartet …")
+                    engine.starten(fortschritt=lambda t, _p: self.bote.hinweis.emit(t))
+                    self.bote.hinweis.emit("Die KI auf diesem Mac schreibt die Mail …")
+                antwort, _ein, _aus = engine.chat(nachr, 700, 0.3, lambda t: (self.bote.text.emit(t), True)[1])
+                self.bote.fertig.emit("\x00mail:" + antwort, "")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.fertig.emit("", f"Mail-Notiz ging nicht: {ex}")
+        threading.Thread(target=los, daemon=True).start()
+
+    def mailnotiz_senden(self, nr: str, weg: str):
+        try:
+            m = self.nachrichten[int(nr)]["mail"]
+        except (ValueError, IndexError, KeyError):
+            return
+        from .mailnotiz_dialog import MailNotizDialog
+        kontakte = self.werkbank.namen.kontakte() if self.werkbank else {}
+        MailNotizDialog(self, m.get("betreff", ""), m.get("text", ""), kontakte, weg, self.cfg.get("mail_programm", "auto")).exec()
 
     def notizen(self) -> str:
         """Die jüngste Abschrift im Gespräch, sonst längere eigene Notizen (eingefügter Text)."""

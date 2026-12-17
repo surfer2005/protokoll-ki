@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import ablage as ab
+from . import duplikat
 from .ablage_lesen import erkennen
 
 LEERLAUF_S = 10 * 60
@@ -175,6 +176,27 @@ class Ablage:
             gesehen = self.z.get("gesehen", {})
             if gesehen.get(str(pfad)) == kz or any(v.get("datei") == str(pfad) for v in self.z.vorschlaege()):
                 return None
+        # Doppelt? (Peter 17.12.) — genau gleiche Datei erkennen, bevor das Modell überhaupt liest
+        try:
+            summe, groesse = duplikat.pruefsumme(pfad), pfad.stat().st_size
+        except OSError:
+            return None
+        h = duplikat.exakt(summe, groesse, self.z.verlauf())
+        wartet = None if h else next((v for v in self.z.vorschlaege() if v.get("pruefsumme") == summe and Path(v.get("datei", "")).is_file()), None)
+        if h or wartet:
+            ref = h or {"ziel": "Eingang", "name": Path(wartet["datei"]).name, "zeit": wartet.get("ankunft", "")}
+            text = (duplikat.hinweis("exakt", ref) if h else
+                    f"Doppelt – genau diese Datei wartet schon als Vorschlag ({Path(wartet['datei']).name}).")
+            vs = {"datei": str(pfad), "erkennung": (h or wartet).get("erkennung", {}), "name": (h or wartet).get("name", pfad.name),
+                  "ziel": (h or wartet).get("ziel", "") if h else wartet.get("ziel", ""), "wie": "gleicher Inhalt (Prüfsumme) – das Modell hat nicht noch einmal gelesen", "sicher": 100, "automatisch": False,
+                  "pruefsumme": summe, "doppelt": {"art": "exakt", "ziel_pfad": (h or {}).get("ziel_pfad", ""), "text": text}}
+            with self.z.sperre():
+                gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
+                vs.update(id=secrets.token_hex(6), ein=eingang["name"], ein_id=eingang["id"], ankunft=self.uhr().isoformat(timespec="seconds"))
+                vl = self.z.vorschlaege(); vl.insert(0, vs); self.z.set("vorschlaege", vl)
+                self.stand_schreiben()
+            self.melden(f"Doppelt: {pfad.name} – nicht abgelegt, wartet unter Vorschläge.")
+            return vs
         eng = None
         if self.modell_holen:
             try:
@@ -186,6 +208,11 @@ class Ablage:
         basis = pfad_aufloesen(e["ziel_basis"])
         erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
         vs = ab.entscheiden(str(pfad), erk, self.z.regeln(), eingang, e["muster"], text, e.get("art_ordner"), self.uhr())
+        vs["pruefsumme"] = summe
+        vm = duplikat.vermutlich(erk, self.z.verlauf())
+        if vm:
+            t = duplikat.hinweis("vermutlich", vm)
+            vs.update(automatisch=False, doppelt={"art": "vermutlich", "ziel_pfad": vm.get("ziel_pfad", ""), "text": t})
         with self.z.sperre():
             gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
             if vs["automatisch"]:
@@ -229,12 +256,34 @@ class Ablage:
     def alle_sicheren(self, wer: str | None = None) -> int:
         n = 0
         for vs in list(self.z.vorschlaege()):
-            if vs.get("ziel") and int(vs.get("sicher") or 0) >= ab.SCHWELLE:
+            if vs.get("ziel") and int(vs.get("sicher") or 0) >= ab.SCHWELLE and not vs.get("doppelt"):
                 try:
                     self.ablegen(vs["id"], wer=wer); n += 1
                 except (OSError, ValueError, KeyError) as ex:
                     self.melden(f"{vs.get('datei')}: {ex}")
         return n
+
+    def duplikat_loeschen(self, vid: str, wer: str | None = None, papierkorb: Path | None = None) -> dict:
+        """„Duplikat löschen“: die Datei aus dem Eingang in den Papierkorb (nicht endgültig) — Verlauf mit Rückgängig."""
+        with self.z.sperre():
+            vl = self.z.vorschlaege()
+            vs = next((x for x in vl if x["id"] == vid), None)
+            if vs is None:
+                raise KeyError(vid)
+            quelle = Path(vs["datei"])
+            korb = papierkorb or (Path.home() / ".Trash" if (Path.home() / ".Trash").is_dir() else self.z.o / "papierkorb")
+            korb.mkdir(parents=True, exist_ok=True)
+            ziel = ab.frei(korb / quelle.name)
+            import shutil
+            shutil.move(str(quelle), str(ziel))
+            h = {"id": secrets.token_hex(6), "zeit": self.uhr().isoformat(timespec="seconds"), "datei": quelle.name, "quelle": str(quelle),
+                 "ziel_pfad": str(ziel), "name": ziel.name, "ziel": "Papierkorb", "wie": f"Duplikat gelöscht von {wer or self.wer}",
+                 "ein": vs.get("ein", ""), "kopie": False, "gesichert": "", "zurueck": False, "duplikat_geloescht": True,
+                 "erkennung": vs.get("erkennung", {})}
+            self._verlauf_dazu(h)
+            self.z.set("vorschlaege", [x for x in vl if x["id"] != vid])
+            self.stand_schreiben()
+            return h
 
     def ueberspringen(self, vid: str) -> None:
         with self.z.sperre():

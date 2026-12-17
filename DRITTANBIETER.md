@@ -16,6 +16,8 @@ und in der fertigen App unter `Protokoll KI.app/Contents/Resources/LIZENZEN/`.
 | reportlab | 4.2.5 | BSD |
 | python-docx | 1.1.2 | MIT |
 | openpyxl | 3.1.5 | MIT |
+| xlrd (altes Excel .xls) | 2.0.1 | BSD-3-Clause |
+| olefile (Outlook .msg, PowerPoint .ppt) | 0.47 | BSD-2-Clause |
 | PyObjC (Cocoa, Vision, Quartz, ScreenCaptureKit, CoreMedia, libdispatch) | 10.3.1 | MIT |
 | PyInstaller (nur Bauwerkzeug, Startprogramm in der App) | 6.11.1 | GPL 2.0 mit Ausnahme für das Startprogramm |
 

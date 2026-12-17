@@ -62,6 +62,9 @@ def text_lesen(pfad: Path, ocr=None) -> str:
             return "\n".join(ocr(p) for p in pdf_seiten_png(pfad))
         except Exception:  # noqa: BLE001
             return t
+    from . import dokumente_lesen
+    if pfad.suffix.lower() in dokumente_lesen.ENDUNGEN:
+        return dokumente_lesen.text(pfad, ocr, pdf_text)
     if pfad.suffix.lower() in BILDER and ocr is not None:
         try:
             import io

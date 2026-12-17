@@ -568,7 +568,7 @@ SCAN = r"""<!doctype html><html lang="de"><head><meta charset="utf-8">
 .cam video,.cam img{display:block;width:100%;height:auto}
 .cam svg{position:absolute;inset:0;width:100%;height:100%}
 .cam polygon{fill:rgba(31,110,92,.18);stroke:#f0b429;stroke-width:3}.cam polygon.gut{stroke:#2ecc71}
-.status{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);color:#fff;border-radius:20px;padding:4px 12px;font-size:13px}
+.status{position:absolute;left:10px;top:10px;right:10px;width:fit-content;background:rgba(0,0,0,.6);color:#fff;border-radius:20px;padding:4px 12px;font-size:13px}
 .ecke{fill:#fff;stroke:var(--primaer);stroke-width:3}
 .leiste{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;margin:12px 0}
 .ausl{width:72px;height:72px;border-radius:50%;border:5px solid var(--primaer);background:#fff;cursor:pointer}
@@ -607,26 +607,42 @@ canvas{max-width:100%;display:block;margin:0 auto;border-radius:8px}
 <p class="fehler" id="fehler"></p>
 </div>
 <script nonce="__NONCE__">window.Module={onRuntimeInitialized:function(){window.__cvBereit=true}}</script>
-<script nonce="__NONCE__" src="/opencv.js" async></script>
+<script nonce="__NONCE__">
+// OpenCV laden wie in KAI (opencv-laden.js): die Fassung meldet Bereitschaft je nach Browser über Module.onRuntimeInitialized, cv.Mat
+// oder cv.then – alle Wege abdecken (Peter 17.12.: am iPhone blieb es bei „Suche Blatt …“, nichts wurde gefunden).
+window.__cvStand='laedt';window.Module=window.Module||{};(function(){var vorher=window.Module.onRuntimeInitialized
+ function ok(){window.__cvStand='bereit'}window.Module.onRuntimeInitialized=function(){try{vorher&&vorher()}catch(e){}ok()}
+ var s=document.createElement('script');s.nonce='__NONCE__';s.src='/opencv.js';s.async=true;s.onerror=function(){window.__cvStand='fehler'};document.head.appendChild(s)
+ var t0=Date.now();(function poll(){if(window.__cvStand!=='laedt')return;if(window.cv&&window.cv.Mat)return ok()
+  if(window.cv&&typeof window.cv.then==='function'){window.cv.then(function(m){if(m&&m.Mat)window.cv=m;ok()},function(){});return}
+  if(Date.now()-t0>45000){window.__cvStand='fehler';return}setTimeout(poll,250)})()})()
+</script>
 <script nonce="__NONCE__">
 (function(){
-var $=function(i){return document.getElementById(i)}, seiten=[], stream=null, timer=null, stabil=0, quad=null, gut=false, aw=400, ah=300
+var ohne=0, $=function(i){return document.getElementById(i)}, seiten=[], stream=null, timer=null, stabil=0, quad=null, gut=false, aw=400, ah=300
 var bildW=0, bildH=0, ecken=[], drehung=0, ziehe=-1, zbild=null, zw=0, zh=0, versatz={x:0,y:0}
 function zeige(id){['kamera','zuschnitt','bearbeiten','fertig'].forEach(function(x){$(x).hidden=(x!==id)})}
 function api(pfad,daten){return fetch(pfad,{method:'POST',headers:{'Content-Type':'application/json','X-KAI-KI':'1'},body:JSON.stringify(daten),credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.fehler||r.status);return j})})}
-function cvDa(){return window.cv&&window.cv.Mat&&(window.__cvBereit||true)}
-// Größtes konvexes Viereck (1:1 nach findDocumentQuad in KAI)
+function cvDa(){return !!(window.cv&&window.cv.Mat)}
+// Größtes Viereck (Grundlage findDocumentQuad in KAI). Zwei Stufen (Peter 17.12.: am iPhone wurde nichts gefunden): 1) wie KAI
+// (Canny 50/150), 2) feinere Kanten (25/75) + Lücken schließen. Je Kontur die konvexe Hülle, Ecken mit wachsender Toleranz, bis es 4 sind.
 function finde(canvas){var cv=window.cv,src=cv.imread(canvas),g=new cv.Mat();cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(g,g,new cv.Size(5,5),0)
- var e=new cv.Mat();cv.Canny(g,e,50,150);var k=cv.Mat.ones(5,5,cv.CV_8U);cv.dilate(e,e,k);var c=new cv.MatVector(),h=new cv.Mat()
- cv.findContours(e,c,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);var best=null,bestA=0,fl=src.rows*src.cols
- for(var i=0;i<c.size();i++){var cnt=c.get(i),peri=cv.arcLength(cnt,true),ap=new cv.Mat();cv.approxPolyDP(cnt,ap,0.02*peri,true)
-  if(ap.rows===4&&cv.isContourConvex(ap)){var a=Math.abs(cv.contourArea(ap));if(a>fl*0.2&&a>bestA){bestA=a;if(best)best.delete();best=ap}else ap.delete()}else ap.delete();cnt.delete()}
- c.delete();h.delete();e.delete();k.delete();g.delete();src.delete();if(!best)return null
+ var fl=src.rows*src.cols,best=null,bestA=0
+ function pruefe(bin){var c=new cv.MatVector(),h=new cv.Mat();cv.findContours(bin,c,h,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE)
+  for(var i=0;i<c.size();i++){var cnt=c.get(i);if(Math.abs(cv.contourArea(cnt))<fl*0.12){cnt.delete();continue}
+   var hull=new cv.Mat();cv.convexHull(cnt,hull,false,true);var peri=cv.arcLength(hull,true)
+   for(var eps=0.02;eps<=0.081;eps+=0.01){var ap=new cv.Mat();cv.approxPolyDP(hull,ap,eps*peri,true)
+    if(ap.rows===4){var a=Math.abs(cv.contourArea(ap));if(a>fl*0.2&&a<fl*0.97&&a>bestA){if(best)best.delete();best=ap;bestA=a}else ap.delete();break}ap.delete()}
+   hull.delete();cnt.delete()}c.delete();h.delete()}
+ var k5=cv.Mat.ones(5,5,cv.CV_8U),k9=cv.Mat.ones(9,9,cv.CV_8U),e=new cv.Mat()
+ cv.Canny(g,e,50,150);cv.dilate(e,e,k5);pruefe(e)
+ if(!best){cv.Canny(g,e,25,75);cv.morphologyEx(e,e,cv.MORPH_CLOSE,k9);cv.dilate(e,e,k5);pruefe(e)}
+ e.delete();k5.delete();k9.delete();g.delete();src.delete();if(!best)return null
  var p=[];for(var j=0;j<4;j++)p.push({x:best.data32S[j*2],y:best.data32S[j*2+1]});best.delete()
  var s=function(q){return q.x+q.y},d=function(q){return q.y-q.x},mi=function(f){return p.reduce(function(a,b){return f(b)<f(a)?b:a})},ma=function(f){return p.reduce(function(a,b){return f(b)>f(a)?b:a})}
  return{tl:mi(s),br:ma(s),tr:mi(d),bl:ma(d),anteil:bestA/fl}}
 function start(){$('fehler').textContent='';zeige('kamera')
- navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false}).then(function(s){stream=s;$('video').srcObject=s;return $('video').play()}).then(function(){timer=setInterval(analyse,200)})
+ navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false}).then(function(s){stream=s;$('video').srcObject=s;return $('video').play()}).then(function(){passen();timer=setInterval(analyse,200)})
  .catch(function(e){$('fehler').textContent='Live-Kamera nicht verfügbar ('+(e.message||e.name)+') – dafür muss die Seite über HTTPS geöffnet sein. Einfach „Foto mit der Kamera-App“ nehmen, das geht immer.';$('dateiKnopf').classList.add('prim')})}
 // Rückfall ohne HTTPS (Protokoll KI 0.1.2): Foto über die Kamera-App des Handys, danach derselbe Zuschnitt
 $('datei').onchange=function(){var f=this.files&&this.files[0];this.value='';if(!f)return;stopp();$('fehler').textContent=''
@@ -637,12 +653,17 @@ $('datei').onchange=function(){var f=this.files&&this.files[0];this.value='';if(
   ecken=q?['tl','tr','br','bl'].map(function(n){return{x:q[n].x*fk,y:q[n].y*fk}}):[{x:mx,y:my},{x:bildW-mx,y:my},{x:bildW-mx,y:bildH-my},{x:mx,y:bildH-my}]
   zeige('zuschnitt');$('foto').onload=zeichneEcken;$('foto').src=c.toDataURL('image/jpeg',0.92)}
  img.onerror=function(){$('fehler').textContent='Das Foto ließ sich nicht lesen.'};img.src=URL.createObjectURL(f)}
+// Kamerabild so groß, dass Auslöser und „Fertig – senden“ ohne Scrollen darunter passen (Peter 17.12.: keine Knöpfe zu sehen)
+function passen(){var v=$('video'),cam=v.parentNode;if(!v.videoWidth)return;var frei=Math.max(220,(window.visualViewport?visualViewport.height:innerHeight)-cam.getBoundingClientRect().top-window.scrollY*0-190)
+ cam.style.maxWidth=Math.round(frei*v.videoWidth/v.videoHeight)+'px';cam.style.margin='0 auto'}
+window.addEventListener('resize',passen)
 function stopp(){if(timer){clearInterval(timer);timer=null}if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
 var ac=document.createElement('canvas')
-function analyse(){var v=$('video');if(!v.videoWidth||!cvDa())return;aw=400;ah=Math.round(v.videoHeight*aw/v.videoWidth);ac.width=aw;ac.height=ah
+function analyse(){var v=$('video');if(!v.videoWidth)return;if(!cvDa()){$('status').textContent=window.__cvStand==='fehler'?'Keine Kantenerkennung – mit dem runden Knopf aufnehmen':'Kantenerkennung lädt …';return}aw=400;ah=Math.round(v.videoHeight*aw/v.videoWidth);ac.width=aw;ac.height=ah
  ac.getContext('2d').drawImage(v,0,0,aw,ah);try{quad=finde(ac)}catch(e){quad=null}gut=!!quad&&quad.anteil>0.3
  $('ov').setAttribute('viewBox','0 0 '+aw+' '+ah);$('poly').setAttribute('points',quad?[quad.tl,quad.tr,quad.br,quad.bl].map(function(p){return p.x+','+p.y}).join(' '):'')
- $('poly').setAttribute('class',gut?'gut':'');$('status').textContent=gut?'Blatt erkannt – ruhig halten':'Suche Blatt …'
+ if(!gut)ohne++;else ohne=0
+ $('poly').setAttribute('class',gut?'gut':'');$('status').textContent=gut?'Blatt erkannt – ruhig halten':ohne>20?'Kein Rand erkannt – dunkle Unterlage hilft. Oder mit dem runden Knopf aufnehmen und die Ecken ziehen.':'Suche Blatt …'
  if($('auto').checked&&gut){stabil++;if(stabil>=2)aufnehmen()}else if(!gut)stabil=Math.max(0,stabil-1)}
 function aufnehmen(){var v=$('video');if(!v.videoWidth)return;var live=quad&&gut?{q:quad,w:aw}:null;stopp();stabil=0
  bildW=v.videoWidth;bildH=v.videoHeight;var c=document.createElement('canvas');c.width=bildW;c.height=bildH;c.getContext('2d').drawImage(v,0,0)

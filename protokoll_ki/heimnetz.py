@@ -767,7 +767,7 @@ class HeimnetzDienst:
         h.send_header("Referrer-Policy", "no-referrer")
         h.send_header("X-Frame-Options", "DENY")
         h.send_header("Cache-Control", "no-store")
-        csp = ("default-src 'none'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'; "
+        csp = ("default-src 'none'; connect-src 'self'" + (" data:" if scan else "") + "; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'; "
                "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
                + (f"; script-src 'nonce-{nonce}'" + (" 'wasm-unsafe-eval' 'unsafe-eval'" if scan else "") if nonce else ""))
         if scan:

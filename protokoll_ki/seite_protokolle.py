@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QPlainTextEdit, QPushButton, QRadioButton, QScrollArea, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
+from .ui_gemeinsam import brechbar
 from . import ausgabe, macos, versand
 from .aufnahme import QUELLEN, AufnahmeFehler, tondatei_wav
 from .aufnahme_ui import AufnahmeKarte
@@ -30,7 +31,6 @@ def leise(t: str) -> QLabel:
 
 def karte(titel: str = "") -> tuple[QFrame, QVBoxLayout]:
     k = QFrame(); k.setObjectName("karte")
-    k.setStyleSheet(f"QFrame#karte {{ background:{farbe('flaeche')}; border:1px solid {farbe('linie')}; border-radius:10px; }}")
     v = QVBoxLayout(k); v.setContentsMargins(14, 12, 14, 12); v.setSpacing(8)
     if titel:
         h = QLabel(f"<b>{titel}</b>"); v.addWidget(h)
@@ -62,7 +62,7 @@ class ProtokollListe(QWidget):
     def zeichnen(self):
         s = speicher_aus(self.cfg_holen())
         name = ausgabe.ORTE.get(s.get("ort"), ("Ordner",))[0]
-        self.ort.setText(f"Gespeichert in: <b>{name}</b> · <code>{s['pfad']}</code>")
+        self.ort.setText(f"Gespeichert in: <b>{name}</b> · <code>{brechbar(s['pfad'])}</code>")
         l = self.wb.protokolle.liste("", self.suche.text())
         self.tab.setRowCount(len(l))
         for i, p in enumerate(l):
@@ -249,7 +249,6 @@ class VersandPanel(QFrame):
         super().__init__()
         self.wb, self.cfg_holen, self.cfg_speichern = werkbank, cfg_holen, cfg_speichern
         self.setObjectName("versand")
-        self.setStyleSheet(f"QFrame#versand {{ background:{farbe('flaeche')}; border:2px solid {farbe('primaer')}; border-radius:10px; }}")
         self.p = None
         self.weg, self.ton_wahl = "mail", "foermlich"
         v = QVBoxLayout(self)
@@ -365,6 +364,7 @@ class _Bote(QObject):
 
 class NeuesProtokoll(QWidget):
     zur_liste = Signal()
+    zum_chat = Signal()               # Rückweg, wenn der Entwurf aus dem Chat kam (Peter 17.12.)
 
     def __init__(self, werkbank, cfg_holen, cfg_speichern, engine_holen, hoerer_holen, aufnahme_bauen):
         super().__init__()
@@ -376,8 +376,15 @@ class NeuesProtokoll(QWidget):
         self.p = None
         self.vorlage_id = "besprechung"
         self.quelle = "mic"
+        self.herkunft = None              # 'chat' = aus dem Chat geöffnet → „← Zurück zum Chat“, Verwerfen führt dorthin zurück
         v = QVBoxLayout(self)
-        self.stepper = QLabel(""); v.addWidget(self.stepper)
+        self.zurueck = QPushButton("← Zurück zum Chat"); self.zurueck.setProperty("link", "true"); self.zurueck.setCursor(Qt.PointingHandCursor)
+        self.zurueck.clicked.connect(self.zum_chat.emit); self.zurueck.hide()
+        zr = QHBoxLayout(); zr.addWidget(self.zurueck); zr.addStretch(); v.addLayout(zr)
+        self.stepper = QHBoxLayout(); self.stepper.setSpacing(6); self.schritt_chips = []
+        for i, s_ in enumerate(SCHRITTE, 1):
+            c = QLabel(f"{i} · {s_}"); c.setProperty("chip", "true"); self.schritt_chips.append(c); self.stepper.addWidget(c)
+        self.stepper.addStretch(); v.addLayout(self.stepper)
         self.stapel = QStackedWidget(); v.addWidget(self.stapel, 1)
         self._schritt1(); self._schritt2(); self._schritt3()
         self.schritt(1)
@@ -517,27 +524,34 @@ class NeuesProtokoll(QWidget):
         self.r_titel = QLabel(""); self.r_text = QLabel(""); self.r_text.setWordWrap(True); self.r_text.setTextFormat(Qt.RichText)
         self.r_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.frei = QPushButton("Freigeben und speichern"); primaer(self.frei); self.frei.clicked.connect(self._freigeben)
-        self.v_knopf = QPushButton("Versenden …"); primaer(self.v_knopf); self.v_knopf.clicked.connect(lambda: self.versand.oeffnen(self.p))
+        # Senden: zwei Knöpfe – E-Mail und WhatsApp (Peter 17.12.); stehen immer da, gehen erst nach der Freigabe
+        self.v_mail = QPushButton("Senden per E-Mail"); primaer(self.v_mail); self.v_mail.clicked.connect(lambda: self.versand.oeffnen(self.p, "mail"))
+        self.v_wa = QPushButton("Senden per WhatsApp"); primaer(self.v_wa); self.v_wa.clicked.connect(lambda: self.versand.oeffnen(self.p, "whatsapp"))
+        self.v_hinweis = leise("Senden geht nach der Freigabe – erst „Freigeben und speichern“.")
         self.finder = QPushButton("Im Finder zeigen"); self.finder.clicked.connect(self._finder)
         self.zl = QPushButton("Zu den Protokollen"); self.zl.clicked.connect(self.zur_liste.emit)
         self.loe = QPushButton("Entwurf löschen"); self.loe.clicked.connect(self._loeschen)
         self.vermerke = leise("")
-        for x in (self.r_titel, self.r_text, self.frei, self.v_knopf, self.finder, self.vermerke, self.zl, self.loe):
+        for x in (self.r_titel, self.r_text, self.frei, self.v_mail, self.v_wa, self.v_hinweis, self.finder, self.vermerke, self.zl, self.loe):
             self.rv.addWidget(x)
         self.rv.addStretch()
         self.stapel.addWidget(w)
 
     def schritt(self, n: int):
         self._schritt = n
-        teile = []
-        for i, s in enumerate(SCHRITTE, 1):
-            an = i == n
-            teile.append(f"<span style='background:{farbe('primaer') if an else farbe('flaeche2')};color:{farbe('primaer_text') if an else farbe('leise')};"
-                         f"border-radius:9px;padding:2px 8px'>&nbsp;{i} · {s}&nbsp;</span>")
-        self.stepper.setText(" &nbsp; ".join(teile))
+        self.stepper_zeichnen()
         if n == 1:
             self._vorlagen_zeigen()
         self.stapel.setCurrentIndex(min(n, 3) - 1)
+
+    def stepper_zeichnen(self):
+        """Schrittleiste in den Farben des aktuellen Modus (auch nach dem Umschalten Hell/Dunkel)."""
+        n = getattr(self, "_schritt", 1)
+        for i, c in enumerate(self.schritt_chips, 1):
+            c.setProperty("an", "true" if i == n else "false"); c.style().unpolish(c); c.style().polish(c)
+
+    def herkunft_setzen(self, h: str | None):
+        self.herkunft = h; self.zurueck.setVisible(h == "chat")
 
     def neu(self):
         self.p = None; self.tx.clear(); self.titel.clear(); self.versand.hide(); self.schritt(1)
@@ -562,7 +576,7 @@ class NeuesProtokoll(QWidget):
             d = self.p.get("dateien") or {}
             name = ausgabe.ORTE.get(speicher_aus(self.cfg_holen()).get("ort"), ("Speicherort",))[0]
             self.r_titel.setText("<b>Freigegeben</b>")
-            self.r_text.setText(f"Gespeichert in {name}:<br>" + "<br>".join(f"<code>{x}</code>" for x in d.values())
+            self.r_text.setText(f"Gespeichert in {name}:<br>" + "<br>".join(f"<code>{brechbar(x)}</code>" for x in d.values())
                                 + "<br><br>Der Ton ist gelöscht. Das Protokoll ist gesperrt.")
             self.vermerke.setText("<br>".join("✓ " + x.get("text", "") for x in self.p.get("versand") or []))
         else:
@@ -576,8 +590,10 @@ class NeuesProtokoll(QWidget):
             self.vermerke.setText("")
         for w in (self.frei, self.loe):
             w.setVisible(not frei)
-        for w in (self.v_knopf, self.finder):
-            w.setVisible(frei)
+        for w in (self.v_mail, self.v_wa):
+            w.setEnabled(bool(frei))
+        self.v_hinweis.setVisible(not frei)
+        self.finder.setVisible(frei)
 
     def _freigeben(self):
         self.editor._speichern()
@@ -611,4 +627,5 @@ class NeuesProtokoll(QWidget):
     def _loeschen(self):
         if QMessageBox.question(self, "Entwurf löschen", f"Entwurf „{self.p['titel']}“ wirklich löschen?") != QMessageBox.Yes:
             return
-        self.wb.protokolle.loeschen(self.p["id"]); self.zur_liste.emit()
+        self.wb.protokolle.loeschen(self.p["id"])
+        (self.zum_chat if self.herkunft == "chat" else self.zur_liste).emit()

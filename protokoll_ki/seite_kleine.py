@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxL
                                QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QDialog,
                                QDialogButtonBox, QFormLayout, QLineEdit)
 
+from .ui_gemeinsam import brechbar, hoehe_folgt
 from . import macos
 from .aussehen import primaer
 from .bausteine import QrBild
@@ -31,8 +32,9 @@ class ScanSeite(QWidget):
         self.mac_meldung = QLabel(""); self.mac_meldung.setWordWrap(True); kv.addWidget(self.mac_meldung)
         v.addWidget(k)
         self.handy, hv = karte("Mit dem Handy scannen – auch von Kollegen")
-        h = QHBoxLayout(); self.qr = QrBild(); self.qr.setFixedSize(190, 190); h.addWidget(self.qr)
+        h = QHBoxLayout(); self.qr = QrBild(); self.qr.setFixedSize(190, 190); h.addWidget(self.qr, 0, Qt.AlignTop)
         self.schritte = QLabel(""); self.schritte.setWordWrap(True); self.schritte.setTextFormat(Qt.RichText); h.addWidget(self.schritte, 1)
+        hoehe_folgt(self.schritte)
         hv.addLayout(h)
         hv.addWidget(leise("Ohne Netz zum Mac geht es auch: iPhone → App „Dateien“ → „Dokumente scannen“ direkt in den iCloud-Ordner "
                            "„Eingang“ speichern. Den beobachtet die App, wenn er als Eingang eingetragen ist."))
@@ -52,12 +54,12 @@ class ScanSeite(QWidget):
         self.qr.setzen(adr)
         anm = d.e["anmeldung"] != "ohne"
         self.schritte.setText(
-            f"<b>1.</b> QR-Code mit der Handy-Kamera scannen – öffnet <code>{adr}</code> (Handy im selben WLAN wie der Mac)<br><br>"
+            f"<b>1.</b> QR-Code mit der Handy-Kamera scannen – öffnet <code>{brechbar(adr)}</code> (Handy im selben WLAN wie der Mac)<br><br>"
             f"<b>2.</b> {'Einmal anmelden (Benutzer und Kennwort).' if anm else 'Ohne Anmeldung – geht sofort los.'} Am iPhone vorher das "
             "Zertifikats-Profil installieren (Einstellungen → Browser-Zugang → QR-Profil).<br><br>"
             "<b>3.</b> Blatt hinlegen, Seite für Seite aufnehmen. Die Seite findet die Kanten und zieht das Blatt gerade – wie der "
             "Beleg-Scanner in KAI. Ohne HTTPS (oder ohne Zertifikat am Handy) „Foto mit der Kamera-App“ nehmen.<br><br><b>4.</b> „Fertig – "
-            f"senden“: alle Seiten werden <b>ein</b> PDF und kommen in den Eingang „Handy-Scans“ (<code>{self._eingang_pfad()}</code>) – von "
+            f"senden“: alle Seiten werden <b>ein</b> PDF und kommen in den Eingang „Handy-Scans“ (<code>{brechbar(self._eingang_pfad())}</code>) – von "
             "dort wie jede andere Datei: Vorschlag unter Ablage oder automatisch.")
 
     def _eingang_pfad(self) -> str:

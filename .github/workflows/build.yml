@@ -43,7 +43,7 @@ jobs:
             --hidden-import PySide6.QtSvg --hidden-import PySide6.QtMultimedia \
             --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --hidden-import AppKit \
             --hidden-import ScreenCaptureKit --hidden-import CoreMedia --hidden-import dispatch \
-            --collect-submodules num2words \
+            --collect-submodules num2words --hidden-import xlrd --hidden-import olefile --hidden-import openpyxl --hidden-import docx \
             --add-data "protokoll_ki/web:protokoll_ki/web" \
             --add-data "LICENSE:." --add-data "DRITTANBIETER.md:." --add-data "LIZENZEN:LIZENZEN" start.py
           # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)

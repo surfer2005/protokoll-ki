@@ -21,8 +21,10 @@ from pathlib import Path
 SCHWELLE = 80                       # ab dieser Sicherheit legt ein automatischer Eingang selbst ab
 REGEL_SICHER = 99
 ARTEN = ["Rechnung", "Gutschrift", "Lieferschein", "Angebot", "Auftrag", "Vertrag", "Brief", "Quittung", "Foto", "Sonstiges"]
-DATEITYPEN = (".pdf", ".jpg", ".jpeg", ".png", ".heic")
-BILDER = (".jpg", ".jpeg", ".png", ".heic")
+DATEITYPEN = (".pdf", ".jpg", ".jpeg", ".png", ".heic",              # 0.1.3: dazu Office, Mac (iWork) und Text — s. dokumente_lesen.py
+              ".xlsx", ".xlsm", ".xls", ".docx", ".doc", ".rtf", ".odt", ".pages", ".numbers", ".key", ".csv", ".txt",
+              ".tif", ".tiff", ".webp", ".gif", ".bmp", ".xml", ".eml", ".msg", ".pptx", ".ppt", ".ods", ".odp", ".html", ".htm", ".md")
+BILDER = (".jpg", ".jpeg", ".png", ".heic", ".tif", ".tiff", ".webp", ".gif", ".bmp")
 MUSTER = "{Datum}_{Absender}_{Art}_{Nummer}"
 BAUSTEINE = ("Datum", "Absender", "Art", "Nummer", "Betrag", "Jahr", "Monat")
 # Zielordner je Art, wenn keine Regel passt (in den Einstellungen änderbar).
@@ -218,8 +220,14 @@ def bild_als_pdf(quelle: Path, ziel: Path) -> None:
     except Exception:  # noqa: BLE001
         pass
     with Image.open(quelle) as im:
-        im = im.convert("RGB")
-        im.save(ziel, "PDF", resolution=150.0)
+        seiten = []                                   # mehrseitige TIFF (Scanner, Fax): alle Seiten ins PDF, höchstens 200
+        try:
+            for i in range(min(getattr(im, "n_frames", 1), 200)):
+                im.seek(i); seiten.append(im.convert("RGB"))
+        except EOFError:
+            pass
+        seiten = seiten or [im.convert("RGB")]
+        seiten[0].save(ziel, "PDF", resolution=150.0, save_all=len(seiten) > 1, append_images=seiten[1:])
 
 
 def ausfuehren(vorschlag: dict, quelle: Path, ziel_basis: Path, kopie: bool, originale: Path, eingang_name: str = "",
@@ -253,7 +261,8 @@ def ausfuehren(vorschlag: dict, quelle: Path, ziel_basis: Path, kopie: bool, ori
         wie_text = f"bestätigt von {wer} · " + (wie if wie.startswith("Regel") else f"KI {s} %")
     return {"id": secrets.token_hex(6), "zeit": jetzt.isoformat(timespec="seconds"), "datei": quelle.name, "quelle": str(quelle),
             "ziel_pfad": str(ziel), "name": ziel.name, "ziel": vorschlag["ziel"], "wie": wie_text, "ein": eingang_name,
-            "kopie": bool(kopie), "gesichert": gesichert, "zurueck": False, "erkennung": vorschlag.get("erkennung", {})}
+            "kopie": bool(kopie), "gesichert": gesichert, "zurueck": False, "erkennung": vorschlag.get("erkennung", {}),
+            "pruefsumme": vorschlag.get("pruefsumme", "")}
 
 
 def rueckgaengig(e: dict) -> str:
