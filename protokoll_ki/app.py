@@ -214,8 +214,9 @@ class Fenster(QMainWindow):
     # ---------- Ablage ----------
     def _beobachten_wenn_noetig(self):
         """Ist der Hintergrunddienst an, beobachtet ER die Eingänge; sonst das Fenster, solange es offen ist."""
-        self.beobachter.stoppen()
-        if not autostart.dienst_an():
+        if autostart.dienst_an():
+            self.beobachter.anhalten()
+        else:
             self.beobachter.starten()
 
     def _menueleiste(self):

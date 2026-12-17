@@ -291,10 +291,10 @@ class Beobachter:
         self._arbeiter = None
 
     def starten(self) -> None:
+        """Beobachten (bzw. nach einer Änderung der Eingänge neu planen). EIN Observer für die ganze Laufzeit: bei geänderten Eingängen
+        werden nur die Ordner neu eingeplant — FSEvents auf dem Mac verträgt häufiges Anhalten/Neustarten schlecht."""
         from watchdog.events import FileSystemEventHandler
         from watchdog.observers import Observer
-        self.stoppen()
-        self._halt.clear()
         beob = self
 
         class H(FileSystemEventHandler):
@@ -313,29 +313,44 @@ class Beobachter:
                 if not ev.is_directory:
                     beob.melden_datei(self.eingang, Path(ev.src_path))
 
-        self._obs = Observer()
-        for e in self.a.z.eingaenge():
-            d = pfad_aufloesen(e["pfad"])
-            if d.is_dir():
+        self._halt.clear()
+        ordner = [(e, pfad_aufloesen(e["pfad"])) for e in self.a.z.eingaenge()]
+        ordner = [(e, d) for e, d in ordner if d.is_dir()]
+        if self._obs is None and ordner:
+            self._obs = Observer(); self._obs.daemon = True; self._obs.start()
+        if self._obs is not None:
+            try:
+                self._obs.unschedule_all()
+            except Exception:  # noqa: BLE001
+                pass
+            for e, d in ordner:
                 self._obs.schedule(H(e), str(d), recursive=False)
-        self._obs.daemon = True
-        self._obs.start()
-        self._arbeiter = threading.Thread(target=self._abarbeiten, name="ablage", daemon=True)
-        self._arbeiter.start()
+        if self._arbeiter is None or not self._arbeiter.is_alive():
+            self._arbeiter = threading.Thread(target=self._abarbeiten, name="ablage", daemon=True)
+            self._arbeiter.start()
         threading.Thread(target=self.nachholen, name="ablage-nachholen", daemon=True).start()
+        if self._wecker:
+            self._wecker.cancel(); self._wecker = None
         self._wecker_stellen()
         self.a.stand_schreiben(True)
 
-    def stoppen(self) -> None:
-        self._halt.set()
+    def anhalten(self) -> None:
+        """Nicht mehr beobachten (z. B. weil der Hintergrunddienst übernimmt) — der Observer bleibt, nur ohne Ordner."""
         if self._obs is not None:
             try:
-                self._obs.stop(); self._obs.join(timeout=5)
+                self._obs.unschedule_all()
             except Exception:  # noqa: BLE001
                 pass
-            self._obs = None
         if self._wecker:
             self._wecker.cancel(); self._wecker = None
+
+    def stoppen(self) -> None:
+        """Beim Beenden der App."""
+        self._halt.set()
+        self.anhalten()
+        if self._obs is not None:
+            obs, self._obs = self._obs, None
+            threading.Thread(target=lambda: (obs.stop(), obs.join(5)), daemon=True).start()
 
     def melden_datei(self, eingang: dict, p: Path) -> None:
         if not self.a.ist_kandidat(p):

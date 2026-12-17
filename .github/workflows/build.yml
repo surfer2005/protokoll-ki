@@ -8,17 +8,18 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest        # Apple Silicon (M1–M4)
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Abhängigkeiten
-        run: pip install -r requirements.txt pytest
+        run: pip install -r requirements.txt pytest pytest-timeout
       - name: Prüfungen (reine Logik, Browser-Zugang, Fenster ohne Bildschirm)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests
+        run: python -X faulthandler -m pytest -v --timeout=180 tests
       - name: Mac-Teile laden (ScreenCaptureKit, Vision, AppKit, Continuity Camera)
         run: |
           python - <<'PY'

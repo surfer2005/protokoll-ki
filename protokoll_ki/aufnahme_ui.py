@@ -75,6 +75,19 @@ class AufnahmeKarte(QFrame):
         self.start.setEnabled(not (self.quelle == "mac" and not self.zust.isChecked()))
 
     def _starten(self) -> None:
+        """Erst die Mikrofon-Freigabe (Qt 6 verlangt die Abfrage, sonst kommt auf dem Mac nur Stille), dann aufnehmen."""
+        try:
+            from PySide6.QtCore import QMicrophonePermission
+            from PySide6.QtWidgets import QApplication
+            app, erlaubnis = QApplication.instance(), QMicrophonePermission()
+            stand = app.checkPermission(erlaubnis)
+            if stand == Qt.PermissionStatus.Undetermined:
+                app.requestPermission(erlaubnis, self, lambda *_: self._starten()); return
+            if stand == Qt.PermissionStatus.Denied:
+                self.stand.setText("Das Mikrofon ist für Protokoll KI nicht freigegeben — Systemeinstellungen → Datenschutz & Sicherheit → "
+                                   "Mikrofon."); return
+        except Exception:  # noqa: BLE001 — ältere Qt ohne Rechte-Abfrage: einfach versuchen
+            pass
         try:
             self.rec.starten(self.quelle, self.zust.isChecked())
         except AufnahmeFehler as ex:
