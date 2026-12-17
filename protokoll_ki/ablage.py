@@ -231,7 +231,7 @@ def bild_als_pdf(quelle: Path, ziel: Path) -> None:
 
 
 def ausfuehren(vorschlag: dict, quelle: Path, ziel_basis: Path, kopie: bool, originale: Path, eingang_name: str = "",
-               wer: str = "automatisch", jetzt: datetime | None = None, umwandeln=bild_als_pdf) -> dict:
+               wer: str = "automatisch", jetzt: datetime | None = None, umwandeln=bild_als_pdf, kaesten=None) -> dict:
     """Ablegen → Verlaufseintrag. Bei „Verschieben“ eines Bildes (das als PDF abgelegt wird) kommt das Original zur Sicherheit nach
     `originale`, damit Rückgängig es wiederherstellen kann."""
     jetzt = jetzt or datetime.now()
@@ -242,8 +242,11 @@ def ausfuehren(vorschlag: dict, quelle: Path, ziel_basis: Path, kopie: bool, ori
     zielordner.mkdir(parents=True, exist_ok=True)
     ziel = frei(zielordner / vorschlag["name"])
     gesichert = ""
-    if quelle.suffix.lower() in BILDER and ziel.suffix.lower() == ".pdf":
-        umwandeln(quelle, ziel)
+    from .durchsuchbar import anlegen as durchsuchbar_anlegen
+    durchsuchbar = durchsuchbar_anlegen(quelle, ziel, kaesten)      # Bild/PDF ohne Text → mit unsichtbarer Textebene (OCR)
+    if durchsuchbar or (quelle.suffix.lower() in BILDER and ziel.suffix.lower() == ".pdf"):
+        if not durchsuchbar:
+            umwandeln(quelle, ziel)
         if not kopie:
             originale.mkdir(parents=True, exist_ok=True)
             g = frei(Path(originale) / f"{secrets.token_hex(4)}_{quelle.name}")
@@ -262,7 +265,7 @@ def ausfuehren(vorschlag: dict, quelle: Path, ziel_basis: Path, kopie: bool, ori
     return {"id": secrets.token_hex(6), "zeit": jetzt.isoformat(timespec="seconds"), "datei": quelle.name, "quelle": str(quelle),
             "ziel_pfad": str(ziel), "name": ziel.name, "ziel": vorschlag["ziel"], "wie": wie_text, "ein": eingang_name,
             "kopie": bool(kopie), "gesichert": gesichert, "zurueck": False, "erkennung": vorschlag.get("erkennung", {}),
-            "pruefsumme": vorschlag.get("pruefsumme", "")}
+            "pruefsumme": vorschlag.get("pruefsumme", ""), "durchsuchbar": durchsuchbar}
 
 
 def rueckgaengig(e: dict) -> str:

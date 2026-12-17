@@ -144,6 +144,10 @@ def scan_pdf(bilder: list[bytes], ziel, kaesten=texterkennung_kaesten) -> None:
             t.setTextRenderMode(3)                       # unsichtbar
             groesse = max(1.0, h * dh * 0.85)
             t.setFont("Helvetica", groesse)
+            from reportlab.pdfbase.pdfmetrics import stringWidth
+            breite = stringWidth(text, "Helvetica", groesse)
+            if breite > 0 and w > 0:                     # Textbreite an den erkannten Kasten anpassen (sonst ragt die Zeile aus der Seite)
+                t.setHorizScale(max(10.0, min(300.0, 100.0 * w * dw / breite)))
             t.setTextOrigin(ox + x * dw, oy + dh - (y + h) * dh + h * dh * 0.15)
             t.textLine(text)
             c.drawText(t)

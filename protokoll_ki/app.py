@@ -54,7 +54,7 @@ class Fenster(QMainWindow):
         except OSError:
             pass
         self.werkbank = Werkbank(ORDNER, lambda: self.cfg, self.engine_gestartet, ocr_kaesten=self._ocr_kaesten, melden=self.bote.meldung.emit)
-        self.ablage = Ablage(ORDNER / "ablage", modell_holen=self.engine_gestartet, ocr=self._ocr, melden=self.bote.meldung.emit,
+        self.ablage = Ablage(ORDNER / "ablage", modell_holen=self.engine_gestartet, ocr=self._ocr, melden=self.bote.meldung.emit, ocr_kaesten=self._ocr_kaesten,
                              wer=self.cfg.get("verfasser", ""))
         from .macos import cloud_laden
         self.ablage.cloud_holen = cloud_laden       # nur in der Cloud liegende Dateien selbst holen (wie Hazel)

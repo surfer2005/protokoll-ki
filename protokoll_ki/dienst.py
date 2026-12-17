@@ -139,7 +139,8 @@ def main_dienst() -> None:
         zustand["zuletzt"] = time.time()
         return e
 
-    a = Ablage(ORDNER / "ablage", modell_holen=modell, ocr=texterkennung, wer=cfg.get("verfasser", ""))
+    from .seite import texterkennung_kaesten
+    a = Ablage(ORDNER / "ablage", modell_holen=modell, ocr=texterkennung, wer=cfg.get("verfasser", ""), ocr_kaesten=texterkennung_kaesten)
     from .macos import cloud_laden
     a.cloud_holen = cloud_laden
     beob = Beobachter(a)

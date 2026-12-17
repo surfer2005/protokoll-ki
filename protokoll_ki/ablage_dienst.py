@@ -137,13 +137,14 @@ def kennzeichen(p: Path) -> str:
 class Ablage:
     """Verarbeitung (von Dienst und Fenster benutzt)."""
 
-    def __init__(self, ordner: Path, modell_holen=None, ocr=None, melden=lambda t: None, wer: str = "", uhr=datetime.now):
+    def __init__(self, ordner: Path, modell_holen=None, ocr=None, melden=lambda t: None, wer: str = "", uhr=datetime.now, ocr_kaesten=None):
         self.z = Zustand(ordner)
         self.modell_holen = modell_holen      # () → Objekt mit json_fragen(system, text) oder None
         self.ocr = ocr
         self.melden = melden
         self.wer = wer or os.environ.get("USER", "")
         self.uhr = uhr
+        self.ocr_kaesten = ocr_kaesten        # (Bild) → Textzeilen mit Kasten; gesetzt = abgelegte Bilder/PDFs bekommen eine Textebene
         self.cloud_holen = None               # (Pfad) → bool; die App setzt macos.cloud_laden ein — ohne: Platzhalter liegen lassen
         self._angefordert: dict[str, float] = {}
         self.zuletzt_modell = 0.0
@@ -245,7 +246,7 @@ class Ablage:
             gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
             if vs["automatisch"]:
                 h = ab.ausfuehren(vs, pfad, basis, eingang.get("kopie", True), self.z.o / "originale", eingang["name"], "automatisch",
-                                  self.uhr())
+                                  self.uhr(), kaesten=self.ocr_kaesten)
                 self._verlauf_dazu(h)
                 self.melden(f"Abgelegt: {h['name']} → {h['ziel']}")
                 self.stand_schreiben()
@@ -274,7 +275,7 @@ class Ablage:
             ein = next((x for x in self.z.eingaenge() if x["id"] == vs.get("ein_id")), {"kopie": True})
             e = self.z.einstellung()
             h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), ein.get("kopie", True), self.z.o / "originale",
-                              vs.get("ein", ""), wer or self.wer, self.uhr())
+                              vs.get("ein", ""), wer or self.wer, self.uhr(), kaesten=self.ocr_kaesten)
             self._verlauf_dazu(h)
             self.z.set("vorschlaege", [x for x in vl if x["id"] != vid])
             self.stand_schreiben()
