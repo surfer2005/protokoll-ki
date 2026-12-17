@@ -675,6 +675,12 @@ class HeimnetzDienst:
         art = "https" if e["https"] else "http"
         return [f"{art}://{h}:{e['port']}" for h in [self.rechner, *lan_ips()]]
 
+    def scan_adresse(self) -> str:
+        """Adresse der Handy-Scan-Seite für den QR-Code: mit IP (den Rechnernamen …local finden viele Handys nicht, vor allem Android)."""
+        ips = lan_ips()
+        art = "https" if self.e["https"] else "http"
+        return f"{art}://{ips[0] if ips else self.rechner}:{self.e['port']}/scan"
+
     def einrichten_adresse(self) -> str:
         """Einrichtungsseite (immer über einfaches HTTP, mit IP — der QR-Code für iPhone/iPad)."""
         ips = lan_ips()

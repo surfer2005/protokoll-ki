@@ -48,16 +48,24 @@ class ScanSeite(QWidget):
         if not an:
             self.aus.setText("Der Browser-Zugang ist aus. Zum Scannen mit dem Handy unter Einstellungen → Browser-Zugang einschalten.")
             return
-        adr = (d.adressen() or [""])[0] + "/scan"
+        adr = d.scan_adresse()                         # 0.1.2: IP statt Rechnername (…local finden viele Handys nicht)
         self.qr.setzen(adr)
         anm = d.e["anmeldung"] != "ohne"
         self.schritte.setText(
-            f"<b>1.</b> QR-Code mit der Handy-Kamera scannen – öffnet <code>{adr}</code><br><br>"
+            f"<b>1.</b> QR-Code mit der Handy-Kamera scannen – öffnet <code>{adr}</code> (Handy im selben WLAN wie der Mac)<br><br>"
             f"<b>2.</b> {'Einmal anmelden (Benutzer und Kennwort).' if anm else 'Ohne Anmeldung – geht sofort los.'} Am iPhone vorher das "
             "Zertifikats-Profil installieren (Einstellungen → Browser-Zugang → QR-Profil).<br><br>"
             "<b>3.</b> Blatt hinlegen, Seite für Seite aufnehmen. Die Seite findet die Kanten und zieht das Blatt gerade – wie der "
-            "Beleg-Scanner in KAI.<br><br><b>4.</b> „Fertig – senden“: alle Seiten werden <b>ein</b> PDF und kommen in den Eingang "
-            "„Handy-Scans“ – von dort wie jede andere Datei: Vorschlag oder automatisch.")
+            "Beleg-Scanner in KAI. Ohne HTTPS (oder ohne Zertifikat am Handy) „Foto mit der Kamera-App“ nehmen.<br><br><b>4.</b> „Fertig – "
+            f"senden“: alle Seiten werden <b>ein</b> PDF und kommen in den Eingang „Handy-Scans“ (<code>{self._eingang_pfad()}</code>) – von "
+            "dort wie jede andere Datei: Vorschlag unter Ablage oder automatisch.")
+
+    def _eingang_pfad(self) -> str:
+        try:
+            from .ablage_dienst import pfad_aufloesen
+            return str(pfad_aufloesen(self.wb.handy_eingang()["pfad"]))
+        except Exception:  # noqa: BLE001 — nur Anzeige
+            return "App-Ordner/handy-scans"
 
     def iphone(self):
         e = self.wb.handy_eingang()

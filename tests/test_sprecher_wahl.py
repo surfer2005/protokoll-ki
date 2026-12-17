@@ -104,16 +104,19 @@ def test_fehlt_meldet_klar(monkeypatch, tmp_path):
     assert w.zustand() == "fehlt"
 
 
-def test_aus_vorlesen_geht_nicht_und_laedt_nichts(monkeypatch, tmp_path):
-    """„Stimme geladen halten“ aus: Vorlesen kommt sofort mit einer Meldung zurück — es wird nichts geladen (keine Wartezeit)."""
-    w, q, _uhr = wahl(monkeypatch, tmp_path)
-    with pytest.raises(sprecher_wahl.SprecherFehler, match="ausgeschaltet"):
-        w.sprechen("Hallo", zweck="vorlesen")
-    assert str(sprecher_wahl.AUS_TEXT) == "Die Stimme ist ausgeschaltet (Einstellungen → Allgemein)."
-    assert not q.aufrufe and not q.bereit() and w.zustand() == "aus"
-    # eingeschaltet → Vorlesen geht
-    w.cfg["vorlesen_vorladen"] = True
+def test_aus_vorlesen_laedt_bei_bedarf_und_ist_15_minuten_danach_frei(monkeypatch, tmp_path):
+    """Protokoll KI 0.1.2: „Stimme geladen halten“ aus — Vorlesen lädt trotzdem (die App spricht nur mit sich selbst), die Stimme
+    bleibt 15 Minuten nach dem letzten Vorlesen und wird dann frei. Ausschalten des Schalters gibt sofort frei."""
+    w, q, uhr = wahl(monkeypatch, tmp_path)
+    assert not w.vorladen_an
     assert w.sprechen("Hallo", zweck="vorlesen") == (b"RIFF", 1.5)
+    assert q.bereit()                                             # nach dem Sprechen nicht gleich wieder frei
+    uhr.t += FREIGABE_S - 1
+    assert not w.frei_geben_wenn_ruhig() and q.bereit()
+    uhr.t += 2
+    assert w.frei_geben_wenn_ruhig() and not q.bereit()
+    w.sprechen("Noch einmal", zweck="vorlesen"); assert q.bereit()
+    assert w.ausschalten() and not q.bereit()                     # Schalter aus → sofort frei
 
 
 def test_aus_vertonen_laeuft_und_ist_15_minuten_danach_frei(monkeypatch, tmp_path):
@@ -262,9 +265,8 @@ def test_aus_gibt_das_vorlesemodell_sofort_frei(monkeypatch, tmp_path):
     w.vorladen(); w.sprechen("Satz", zweck="vertonen")
     w.cfg["vorlesen_vorladen"] = False
     assert w.ausschalten() and not schnell.bereit() and gross.bereit()             # Vertonung lief gerade → großes bleibt
-    with pytest.raises(sprecher_wahl.SprecherFehler, match="ausgeschaltet"):
-        w.sprechen("Antwort", zweck="vorlesen")
-    assert not schnell.aufrufe
+    w.sprechen("Antwort", zweck="vorlesen")                                       # 0.1.2: Vorlesen lädt bei Bedarf
+    assert schnell.aufrufe and schnell.bereit()
 
 
 def test_schnell_geladen_oder_entfernt(monkeypatch, tmp_path):

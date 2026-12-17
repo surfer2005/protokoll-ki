@@ -163,6 +163,8 @@ class SprecherWahl:
         self._zuletzt = self.uhr()
         self._zuletzt_gross = self.uhr()         # letzter Satz des großen Modells (Freigabe, wenn es nicht fürs Vorlesen gehalten wird)
         self._zuletzt_vertonen = float("-inf")   # letzter Vertonungsauftrag (aus: 15 Minuten danach frei)
+        self._zuletzt_vorlesen = float("-inf")   # letztes Vorlesen (aus: 15 Minuten danach frei)
+        self._sofort_frei = False                # Schalter während des Sprechens ausgeschaltet → gleich danach frei
 
     # ---------- Einstellung ----------
     @property
@@ -238,8 +240,8 @@ class SprecherWahl:
         benutzt; eine Abweichung steht im Protokoll des Sprechers. `messung` (dict, 0.1.37) bekommt `laden_s`: so lange wurde gewartet,
         bis die Stimme geladen (und aufgewärmt) war — 0, wenn sie bereit war."""
         zweck = zweck_von(zweck)
-        if zweck == "vorlesen" and not self.vorladen_an:
-            raise SprecherFehler(AUS_TEXT)
+        # Protokoll KI 0.1.2 (Peter 17.12.: „vorlesen geht nicht“): die App spricht nur mit sich selbst — Vorlesen lädt die Stimme bei
+        # Bedarf auch mit „Stimme geladen halten“ aus (dann frei 15 Minuten nach dem letzten Vorlesen). Die Sperre stammte aus KAI KI.
         hinweis = abweichung(modell, eingebaut, stimme)
         if hinweis:
             self._log(hinweis)
@@ -275,7 +277,10 @@ class SprecherWahl:
                     self._zuletzt_gross = self._zuletzt
                 if zweck == "vertonen":
                     self._zuletzt_vertonen = self._zuletzt
-            self._frei_wenn_aus()                 # inzwischen ausgeschaltet (z. B. während eine Antwort vorgelesen wurde) → gleich frei
+                else:
+                    self._zuletzt_vorlesen = self._zuletzt
+            if self._frei_wenn_aus(sofort=self._sofort_frei):  # inzwischen ausgeschaltet
+                self._sofort_frei = False                     # (z. B. während eine Antwort vorgelesen wurde) → gleich frei
 
     def vorladen(self, fortschritt=lambda t: None) -> bool:
         """Im Hintergrund laden („Stimme geladen halten“ = an: beim Einschalten, bei jedem Start der App und nachdem die schnelle Variante
@@ -351,7 +356,7 @@ class SprecherWahl:
                 self.melden(f"Stimme (Vertonung) nach {self.freigabe_s // 60} Minuten ohne Auftrag freigegeben (Arbeitsspeicher frei).")
         if self._bereit(self._schnell) and (not self.halten or not schnell_da()):
             with self._sperre:
-                ruhig = not self._aktiv and not self._laedt
+                ruhig = not self._aktiv and not self._laedt and (not schnell_da() or self.uhr() - self._zuletzt_vorlesen >= self.freigabe_s)
             if ruhig and self._stoppen_wenn_frei(self._schnell):
                 frei = True
         return frei
@@ -359,18 +364,22 @@ class SprecherWahl:
     def ausschalten(self) -> bool:
         """Schalter „Stimme geladen halten“ auf aus: Vorlesemodell sofort frei — es sei denn, es spricht gerade (dann gleich danach). Das
         große Modell bleibt, wenn in den letzten 15 Minuten vertont wurde (frei 15 Minuten nach dem letzten Auftrag). → True = frei."""
-        return self._frei_wenn_aus(melden=True)
+        frei = self._frei_wenn_aus(melden=True, sofort=True)
+        self._sofort_frei = not frei and not self.halten            # spricht gerade → gleich danach frei
+        return frei
 
-    def _frei_wenn_aus(self, melden: bool = False) -> bool:
+    def _frei_wenn_aus(self, melden: bool = False, sofort: bool = False) -> bool:
+        """`sofort` = der Schalter wurde gerade ausgeschaltet. Sonst (nach jedem Sprechen) bleibt eine eben benutzte Stimme 15 Minuten."""
         if self.halten:
             return False
         frei = False
         with self._sperre:
             ruhig = not self._aktiv and not self._laedt
             vertont = self.uhr() - self._zuletzt_vertonen < self.freigabe_s
-        if ruhig and self._bereit(self._schnell) and self._stoppen_wenn_frei(self._schnell):
+            vorgelesen = not sofort and self.uhr() - self._zuletzt_vorlesen < self.freigabe_s
+        if ruhig and not vorgelesen and self._bereit(self._schnell) and self._stoppen_wenn_frei(self._schnell):
             frei = True
-        if ruhig and not vertont and self._bereit(self._qwen) and self._stoppen_wenn_frei(self._qwen):
+        if ruhig and not vertont and not vorgelesen and self._bereit(self._qwen) and self._stoppen_wenn_frei(self._qwen):
             frei = True
         if frei and melden:
             self.melden("Stimme ausgeschaltet — Arbeitsspeicher frei.")

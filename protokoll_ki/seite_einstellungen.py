@@ -174,8 +174,8 @@ class EinstellungenSeite(QWidget):
         v.addWidget(k)
         k, kv = karte("Vorlesen")
         kv.addWidget(QLabel("Stimme: Männerstimme (Qwen3-TTS) – fest, wie in KAI KI"))
-        zz, self.stimme_sch, _ = schalter_zeile("Stimme geladen halten", "An: der erste Satz kommt sofort. Aus: Vorlesen geht nicht, der Speicher "
-                                                "ist frei (Meldung „Die Stimme ist ausgeschaltet“).", self.cfg.get("vorlesen_vorladen") is True,
+        zz, self.stimme_sch, _ = schalter_zeile("Stimme geladen halten", "An: die Stimme bleibt geladen, der erste Satz kommt sofort. Aus: sie lädt beim "
+                                                "ersten Vorlesen (dauert etwas) und gibt den Speicher 15 Minuten danach frei.", self.cfg.get("vorlesen_vorladen") is True,
                                                 lambda an: self._setzen(vorlesen_vorladen=an))
         kv.addWidget(zz)
         zz, _s, _ = schalter_zeile("„Vorlesen“ unter jeder Antwort zeigen", "", self.cfg.get("chat_vorlesen", True) is not False,

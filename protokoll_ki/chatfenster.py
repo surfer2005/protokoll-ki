@@ -524,9 +524,10 @@ class ChatFenster(QWidget):
         if not 0 <= nr < len(self.nachrichten) or self.nachrichten[nr]["role"] != "assistant" or not self.vorlesen_an():
             return
         self.vorlesen_anhalten(neu_zeigen=False)
-        from .sprecher_wahl import AUS_TEXT, vorladen_an
-        if not vorladen_an(self.cfg):                   # „Stimme geladen halten“ aus → sofort die Meldung, nichts laden (Variante B)
-            self.hinweis.setText(AUS_TEXT)
+        from .sprecher_wahl import fehlt, fehlt_text
+        weg = fehlt("vorlesen")                         # fehlt ein Modell: gleich sagen, welches (statt still nichts)
+        if weg:
+            self.hinweis.setText(fehlt_text(weg))
             if not self.laeuft:
                 self.verlauf_zeigen(unten=False)
             return

@@ -74,12 +74,14 @@ def liste() -> list[dict]:
     """Alle Gespräche, zuletzt geändertes zuerst: [{id, titel, geaendert, anzahl}]."""
     aus = []
     for f in ordner().glob("*.json"):
+        if f.name == "ordner.json":
+            continue
         try:
             g = json.loads(f.read_text("utf-8"))
         except (OSError, ValueError):
             continue
         aus.append({"id": g.get("id") or f.stem, "titel": g.get("titel") or "Gespräch", "geaendert": g.get("geaendert") or "",
-                    "anzahl": len(g.get("nachrichten") or [])})
+                    "anzahl": len(g.get("nachrichten") or []), "ordner": g.get("ordner")})
     return sorted(aus, key=lambda x: x["geaendert"], reverse=True)
 
 
@@ -121,3 +123,70 @@ def zeit_kurz(iso: str, heute: datetime | None = None) -> str:
     if (h.date() - d.date()).days == 1:
         return "gestern"
     return f"{d:%d.%m.}" if d.year == h.year else f"{d:%d.%m.%Y}"
+
+
+# ---------- Ordner (Protokoll KI 0.1.2, Peter 17.12.: „vielleicht noch neuer Ordner“) ----------
+# Die Ordner stehen in `gespraeche/ordner.json` ([{id, name, zu}]); ein Gespräch trägt `ordner` = id (fehlt = ohne Ordner).
+# Verschieben ändert die Reihenfolge der Liste nicht (das Änderungsdatum bleibt).
+
+def _ordner_datei() -> Path:
+    return ordner() / "ordner.json"
+
+
+def ordner_liste() -> list[dict]:
+    try:
+        d = json.loads(_ordner_datei().read_text("utf-8"))
+        return [o for o in d if isinstance(o, dict) and o.get("id") and o.get("name")] if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _ordner_schreiben(liste_: list[dict]) -> None:
+    ziel = _ordner_datei(); tmp = ziel.with_suffix(".tmp")
+    tmp.write_text(json.dumps(liste_, ensure_ascii=False, indent=1), "utf-8"); os.replace(tmp, ziel)
+
+
+def ordner_anlegen(name: str) -> dict:
+    name = re.sub(r"\s+", " ", name or "").strip()[:TITEL_LAENGE]
+    if not name:
+        raise ValueError("Der Ordner braucht einen Namen.")
+    o = {"id": "o" + secrets.token_hex(4), "name": name, "zu": False}
+    _ordner_schreiben([*ordner_liste(), o])
+    return o
+
+
+def ordner_umbenennen(oid: str, name: str) -> None:
+    name = re.sub(r"\s+", " ", name or "").strip()[:TITEL_LAENGE]
+    if name:
+        _ordner_schreiben([{**o, "name": name} if o["id"] == oid else o for o in ordner_liste()])
+
+
+def ordner_zu(oid: str, zu: bool) -> None:
+    _ordner_schreiben([{**o, "zu": bool(zu)} if o["id"] == oid else o for o in ordner_liste()])
+
+
+def _ordner_setzen(gid: str, oid: str | None) -> None:
+    g = laden(gid)
+    if not g:
+        return
+    if oid:
+        g["ordner"] = oid
+    else:
+        g.pop("ordner", None)
+    ziel = _datei(gid); tmp = ziel.with_suffix(".tmp")
+    tmp.write_text(json.dumps(g, ensure_ascii=False, indent=1), "utf-8"); os.replace(tmp, ziel)
+
+
+def verschieben(gid: str, oid: str | None) -> None:
+    """Gespräch in einen Ordner legen (oid=None: ohne Ordner)."""
+    if oid and oid not in {o["id"] for o in ordner_liste()}:
+        raise ValueError("Diesen Ordner gibt es nicht.")
+    _ordner_setzen(gid, oid)
+
+
+def ordner_loeschen(oid: str) -> None:
+    """Ordner entfernen — die Gespräche darin bleiben, sie stehen danach ohne Ordner."""
+    for e in liste():
+        if e.get("ordner") == oid:
+            _ordner_setzen(e["id"], None)
+    _ordner_schreiben([o for o in ordner_liste() if o["id"] != oid])

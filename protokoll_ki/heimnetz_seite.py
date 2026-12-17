@@ -586,6 +586,7 @@ canvas{max-width:100%;display:block;margin:0 auto;border-radius:8px}
   <div class="leiste"><label class="klein"><input type="checkbox" id="auto" checked style="width:auto"> Automatisch auslösen</label>
   <button class="ausl" id="ausloesen" aria-label="Seite aufnehmen"></button>
   <button class="knopf prim" id="senden" disabled>Fertig – senden (0)</button></div>
+  <div class="leiste"><label class="knopf" id="dateiKnopf">Foto mit der Kamera-App<input type="file" id="datei" accept="image/*" capture="environment" hidden></label></div>
 </div>
 <div id="zuschnitt" hidden>
   <p class="klein">Ecken ziehen, bis der Rahmen am Blatt sitzt.</p>
@@ -602,7 +603,7 @@ canvas{max-width:100%;display:block;margin:0 auto;border-radius:8px}
 </div>
 <div id="fertig" hidden><p><b>✓ Gesendet</b></p><p id="fertigtext"></p><button class="knopf prim" id="naechstes">Nächstes Dokument</button></div>
 <div class="seiten" id="seiten"></div>
-<p class="klein">Alle Seiten werden <b>ein</b> PDF und kommen in den Eingang „Handy-Scans“ auf dem Mac. Die Texterkennung macht der Mac.</p>
+<p class="klein">„Fertig – senden“: alle Seiten werden <b>ein</b> PDF und kommen auf dem Mac in den Eingang „Handy-Scans“ (Ordner „handy-scans“ im App-Ordner, zu sehen unter <i>Ablage</i>). Die Texterkennung macht der Mac.</p>
 <p class="fehler" id="fehler"></p>
 </div>
 <script nonce="__NONCE__">window.Module={onRuntimeInitialized:function(){window.__cvBereit=true}}</script>
@@ -626,7 +627,16 @@ function finde(canvas){var cv=window.cv,src=cv.imread(canvas),g=new cv.Mat();cv.
  return{tl:mi(s),br:ma(s),tr:mi(d),bl:ma(d),anteil:bestA/fl}}
 function start(){$('fehler').textContent='';zeige('kamera')
  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false}).then(function(s){stream=s;$('video').srcObject=s;return $('video').play()}).then(function(){timer=setInterval(analyse,200)})
- .catch(function(e){$('fehler').textContent='Kamera nicht verfügbar: '+(e.message||e.name)+' — die Seite muss über HTTPS geöffnet sein (Zertifikat aus Einstellungen → Browser-Zugang).'})}
+ .catch(function(e){$('fehler').textContent='Live-Kamera nicht verfügbar ('+(e.message||e.name)+') – dafür muss die Seite über HTTPS geöffnet sein. Einfach „Foto mit der Kamera-App“ nehmen, das geht immer.';$('dateiKnopf').classList.add('prim')})}
+// Rückfall ohne HTTPS (Protokoll KI 0.1.2): Foto über die Kamera-App des Handys, danach derselbe Zuschnitt
+$('datei').onchange=function(){var f=this.files&&this.files[0];this.value='';if(!f)return;stopp();$('fehler').textContent=''
+ var img=new Image();img.onload=function(){var s=Math.min(1,2400/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas')
+  c.width=Math.round(img.naturalWidth*s);c.height=Math.round(img.naturalHeight*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);bildW=c.width;bildH=c.height;URL.revokeObjectURL(img.src)
+  var q=null;if(cvDa()){var k=document.createElement('canvas');k.width=400;k.height=Math.round(bildH*400/bildW);k.getContext('2d').drawImage(c,0,0,k.width,k.height);try{q=finde(k)}catch(e){q=null}}
+  var fk=bildW/400,mx=bildW*0.08,my=bildH*0.08
+  ecken=q?['tl','tr','br','bl'].map(function(n){return{x:q[n].x*fk,y:q[n].y*fk}}):[{x:mx,y:my},{x:bildW-mx,y:my},{x:bildW-mx,y:bildH-my},{x:mx,y:bildH-my}]
+  zeige('zuschnitt');$('foto').onload=zeichneEcken;$('foto').src=c.toDataURL('image/jpeg',0.92)}
+ img.onerror=function(){$('fehler').textContent='Das Foto ließ sich nicht lesen.'};img.src=URL.createObjectURL(f)}
 function stopp(){if(timer){clearInterval(timer);timer=null}if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
 var ac=document.createElement('canvas')
 function analyse(){var v=$('video');if(!v.videoWidth||!cvDa())return;aw=400;ah=Math.round(v.videoHeight*aw/v.videoWidth);ac.width=aw;ac.height=ah
