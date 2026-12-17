@@ -1,0 +1,392 @@
+"""Ablage: Zustand auf der Platte, Verarbeitung je Datei und Beobachten der Eingangsordner.
+
+Zustand in `<ORDNER>/ablage/` (JSON, nur für den Benutzer lesbar), gemeinsam für App-Fenster und Hintergrunddienst:
+    eingaenge.json   [{id, name, ort, pfad, auto, kopie, wann}]
+    einstellung.json {muster, ziel_basis, art_ordner}
+    regeln.json      [{id, feld, op, wert, ziel, quelle}]
+    vorschlaege.json [{id, datei(Pfad), ein, name, ziel, wie, sicher, erkennung, ankunft}]
+    verlauf.json     [{… s. ablage.ausfuehren}]  (neueste zuerst, höchstens 1000)
+    gesehen.json     {Pfad: "Größe:Änderungszeit"} — damit beim Nachholen nichts doppelt gelesen wird
+    stand.json       {laeuft, pausiert_bis, eingaenge, vorschlaege, zuletzt, zeit} — für Menüleiste und Fenster
+Schreiben unter einer Datei-Sperre (fcntl), damit Fenster und Dienst sich nicht in die Quere kommen.
+
+Beobachten: watchdog (FSEvents auf dem Mac) — Ereignisse statt Takt. Beim Start und beim Aufwachen wird jeder Eingang einmal
+durchgesehen (holt nach, was im Ruhezustand ankam). „Nur nachts“: Dateien warten, bis 22 Uhr EIN Wecker auslöst.
+Das Modell wird erst geladen, wenn eine Datei kommt (`modell_holen`), und vom Aufrufer nach Leerlauf wieder freigegeben.
+"""
+import contextlib
+import json
+import os
+import secrets
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import ablage as ab
+from .ablage_lesen import erkennen
+
+LEERLAUF_S = 10 * 60
+MAX_VERLAUF = 1000
+RUHE_S = 2.0               # Datei gilt als fertig kopiert, wenn sich die Größe so lange nicht ändert
+
+
+def _lesen(p: Path, leer):
+    try:
+        return json.loads(p.read_text("utf-8"))
+    except (OSError, ValueError):
+        return leer
+
+
+def _schreiben(p: Path, d) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(p)
+
+
+class Zustand:
+    """Lesen/Schreiben des Ablage-Zustands (prozessübergreifend gesperrt)."""
+
+    def __init__(self, ordner: Path):
+        self.o = Path(ordner)
+        self.o.mkdir(parents=True, exist_ok=True)
+        self._lokal = threading.RLock()
+
+    @contextlib.contextmanager
+    def sperre(self):
+        with self._lokal:
+            f = open(self.o / ".sperre", "a+")
+            try:
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX)
+                except ImportError:
+                    pass
+                yield
+            finally:
+                try:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_UN)
+                except ImportError:
+                    pass
+                f.close()
+
+    def get(self, name: str, leer):
+        return _lesen(self.o / f"{name}.json", leer)
+
+    def set(self, name: str, d) -> None:
+        _schreiben(self.o / f"{name}.json", d)
+
+    # bequeme Zugriffe
+    def eingaenge(self) -> list[dict]:
+        return self.get("eingaenge", [])
+
+    def einstellung(self) -> dict:
+        e = {"muster": ab.MUSTER, "ziel_basis": str(Path.home() / "Documents" / "Ablage"), "art_ordner": dict(ab.ART_ORDNER)}
+        e.update(self.get("einstellung", {}))
+        return e
+
+    def regeln(self) -> list[dict]:
+        return self.get("regeln", [])
+
+    def vorschlaege(self) -> list[dict]:
+        return self.get("vorschlaege", [])
+
+    def verlauf(self) -> list[dict]:
+        return self.get("verlauf", [])
+
+
+def neuer_eingang(name: str, pfad: str, ort: str = "lokal", auto: bool = False, kopie: bool = True, wann: str = "sofort") -> dict:
+    """Neuer Eingang — Vorgabe Testbetrieb (auto aus) und Kopie (Original bleibt)."""
+    if not str(name).strip() or not str(pfad).strip():
+        raise ValueError("Name und Ordner nötig")
+    return {"id": secrets.token_hex(4), "name": str(name).strip(), "ort": ort, "pfad": str(pfad).strip(), "auto": bool(auto),
+            "kopie": bool(kopie), "wann": "nachts" if wann == "nachts" else "sofort"}
+
+
+def pfad_aufloesen(p: str) -> Path:
+    """~ auflösen; „smb://server/Freigabe/Rest“ → „/Volumes/Freigabe/Rest“ (eingebundenes Netzlaufwerk)."""
+    p = str(p or "").strip()
+    if p.startswith("smb://"):
+        teile = p[6:].split("/")
+        return Path("/Volumes", *teile[1:]) if len(teile) > 1 else Path("/Volumes")
+    return Path(os.path.expanduser(p))
+
+
+def kennzeichen(p: Path) -> str:
+    st = p.stat()
+    return f"{st.st_size}:{int(st.st_mtime)}"
+
+
+class Ablage:
+    """Verarbeitung (von Dienst und Fenster benutzt)."""
+
+    def __init__(self, ordner: Path, modell_holen=None, ocr=None, melden=lambda t: None, wer: str = "", uhr=datetime.now):
+        self.z = Zustand(ordner)
+        self.modell_holen = modell_holen      # () → Objekt mit json_fragen(system, text) oder None
+        self.ocr = ocr
+        self.melden = melden
+        self.wer = wer or os.environ.get("USER", "")
+        self.uhr = uhr
+        self.zuletzt_modell = 0.0
+        self._warte_nacht: list[tuple[dict, Path]] = []
+
+    # ---------- Stand ----------
+    def stand_schreiben(self, laeuft: bool = True) -> dict:
+        v = self.z.verlauf()
+        s = {"laeuft": laeuft, "pausiert_bis": self.pausiert_bis, "eingaenge": len(self.z.eingaenge()),
+             "vorschlaege": len(self.z.vorschlaege()), "zuletzt": v[0]["name"] if v else "", "zeit": time.time(), "pid": os.getpid()}
+        self.z.set("stand", s)
+        return s
+
+    @property
+    def pausiert_bis(self) -> float:
+        """Gemeinsam für Dienst und Fenster (Datei pause.json) — „Pausieren für 1 Stunde“ im Menü wirkt überall."""
+        return float(self.z.get("pause", {}).get("bis") or 0)
+
+    def pausiert(self) -> bool:
+        return time.time() < self.pausiert_bis
+
+    def pausieren(self, sekunden: int = 3600) -> None:
+        self.z.set("pause", {"bis": time.time() + sekunden if sekunden else 0.0})
+        self.stand_schreiben()
+
+    # ---------- je Datei ----------
+    def ist_kandidat(self, p: Path) -> bool:
+        n = p.name
+        return (p.suffix.lower() in ab.DATEITYPEN and not n.startswith(".") and not n.startswith("~$")
+                and not n.endswith((".download", ".crdownload", ".part", ".tmp")))
+
+    def verarbeiten(self, eingang: dict, pfad: Path) -> dict | None:
+        """Eine Datei lesen, entscheiden, ablegen oder vorschlagen → Verlaufseintrag bzw. Vorschlag (None = übersprungen)."""
+        pfad = Path(pfad)
+        if not pfad.is_file() or not self.ist_kandidat(pfad) or self.pausiert():
+            return None
+        try:
+            kz = kennzeichen(pfad)
+        except OSError:
+            return None
+        with self.z.sperre():
+            gesehen = self.z.get("gesehen", {})
+            if gesehen.get(str(pfad)) == kz or any(v.get("datei") == str(pfad) for v in self.z.vorschlaege()):
+                return None
+        eng = None
+        if self.modell_holen:
+            try:
+                eng = self.modell_holen()
+                self.zuletzt_modell = time.time()
+            except Exception as ex:  # noqa: BLE001
+                self.melden(f"Modell nicht bereit ({ex}) — erkenne ohne Modell.")
+        e = self.z.einstellung()
+        basis = pfad_aufloesen(e["ziel_basis"])
+        erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
+        vs = ab.entscheiden(str(pfad), erk, self.z.regeln(), eingang, e["muster"], text, e.get("art_ordner"), self.uhr())
+        with self.z.sperre():
+            gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
+            if vs["automatisch"]:
+                h = ab.ausfuehren(vs, pfad, basis, eingang.get("kopie", True), self.z.o / "originale", eingang["name"], "automatisch",
+                                  self.uhr())
+                self._verlauf_dazu(h)
+                self.melden(f"Abgelegt: {h['name']} → {h['ziel']}")
+                self.stand_schreiben()
+                return h
+            vs.update(id=secrets.token_hex(6), ein=eingang["name"], ein_id=eingang["id"], ankunft=self.uhr().isoformat(timespec="seconds"))
+            vl = self.z.vorschlaege(); vl.insert(0, vs); self.z.set("vorschlaege", vl)
+            self.stand_schreiben()
+            return vs
+
+    def _verlauf_dazu(self, h: dict) -> None:
+        v = self.z.verlauf(); v.insert(0, h); self.z.set("verlauf", v[:MAX_VERLAUF])
+
+    # ---------- Bedienung ----------
+    def ablegen(self, vid: str, ziel: str | None = None, wer: str | None = None) -> tuple[dict, dict | None]:
+        """Vorschlag ablegen (mit evtl. geändertem Ziel) → (Verlaufseintrag, Regel-Vorschlag oder None)."""
+        with self.z.sperre():
+            vl = self.z.vorschlaege()
+            vs = next((x for x in vl if x["id"] == vid), None)
+            if vs is None:
+                raise KeyError(vid)
+            alt = vs.get("ziel", "")
+            if ziel is not None:
+                vs["ziel"] = ziel.strip("/")
+            if not vs.get("ziel"):
+                raise ValueError("Bitte zuerst einen Zielordner wählen.")
+            ein = next((x for x in self.z.eingaenge() if x["id"] == vs.get("ein_id")), {"kopie": True})
+            e = self.z.einstellung()
+            h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), ein.get("kopie", True), self.z.o / "originale",
+                              vs.get("ein", ""), wer or self.wer, self.uhr())
+            self._verlauf_dazu(h)
+            self.z.set("vorschlaege", [x for x in vl if x["id"] != vid])
+            self.stand_schreiben()
+        regel = ab.regel_aus_korrektur(vs.get("erkennung") or {}, alt, vs["ziel"]) if ziel is not None and ziel != alt else None
+        return h, regel
+
+    def alle_sicheren(self, wer: str | None = None) -> int:
+        n = 0
+        for vs in list(self.z.vorschlaege()):
+            if vs.get("ziel") and int(vs.get("sicher") or 0) >= ab.SCHWELLE:
+                try:
+                    self.ablegen(vs["id"], wer=wer); n += 1
+                except (OSError, ValueError, KeyError) as ex:
+                    self.melden(f"{vs.get('datei')}: {ex}")
+        return n
+
+    def ueberspringen(self, vid: str) -> None:
+        with self.z.sperre():
+            self.z.set("vorschlaege", [x for x in self.z.vorschlaege() if x["id"] != vid])
+            self.stand_schreiben()
+
+    def zurueck(self, hid: str) -> str:
+        with self.z.sperre():
+            v = self.z.verlauf()
+            h = next((x for x in v if x["id"] == hid), None)
+            if h is None:
+                raise KeyError(hid)
+            pfad = ab.rueckgaengig(h)
+            self.z.set("verlauf", v)
+            gesehen = self.z.get("gesehen", {})
+            try:
+                gesehen[pfad] = kennzeichen(Path(pfad))      # zurückgelegt → nicht sofort wieder verarbeiten
+            except OSError:
+                pass
+            self.z.set("gesehen", gesehen)
+            self.stand_schreiben()
+            return pfad
+
+    def regel_dazu(self, r: dict) -> None:
+        with self.z.sperre():
+            rl = self.z.regeln(); rl.append(r); self.z.set("regeln", rl)
+
+    # ---------- Durchsehen ----------
+    def durchsehen(self, eingang: dict) -> int:
+        """Eingang einmal durchgehen (Start, Aufwachen, Nachtfenster) → Zahl verarbeiteter Dateien."""
+        d = pfad_aufloesen(eingang["pfad"])
+        if not d.is_dir():
+            return 0
+        if not ab.jetzt_lesen(eingang, self.uhr()):
+            return 0
+        n = 0
+        for p in sorted(d.iterdir()):
+            if p.is_file() and self.ist_kandidat(p):
+                if self.verarbeiten(eingang, p):
+                    n += 1
+        return n
+
+
+class Beobachter:
+    """Ereignisse aus den Eingangsordnern (watchdog → FSEvents auf dem Mac). Keine Abfrage im Takt; nur ein Wecker für „nachts“."""
+
+    def __init__(self, ablage: Ablage):
+        self.a = ablage
+        self._obs = None
+        self._warteschlange: dict[str, tuple[dict, float, int]] = {}
+        self._lock = threading.Lock()
+        self._wecker = None
+        self._halt = threading.Event()
+        self._arbeiter = None
+
+    def starten(self) -> None:
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+        self.stoppen()
+        self._halt.clear()
+        beob = self
+
+        class H(FileSystemEventHandler):
+            def __init__(self, eingang):
+                self.eingang = eingang
+
+            def on_created(self, ev):
+                if not ev.is_directory:
+                    beob.melden_datei(self.eingang, Path(ev.src_path))
+
+            def on_moved(self, ev):
+                if not ev.is_directory:
+                    beob.melden_datei(self.eingang, Path(ev.dest_path))
+
+            def on_modified(self, ev):
+                if not ev.is_directory:
+                    beob.melden_datei(self.eingang, Path(ev.src_path))
+
+        self._obs = Observer()
+        for e in self.a.z.eingaenge():
+            d = pfad_aufloesen(e["pfad"])
+            if d.is_dir():
+                self._obs.schedule(H(e), str(d), recursive=False)
+        self._obs.daemon = True
+        self._obs.start()
+        self._arbeiter = threading.Thread(target=self._abarbeiten, name="ablage", daemon=True)
+        self._arbeiter.start()
+        threading.Thread(target=self.nachholen, name="ablage-nachholen", daemon=True).start()
+        self._wecker_stellen()
+        self.a.stand_schreiben(True)
+
+    def stoppen(self) -> None:
+        self._halt.set()
+        if self._obs is not None:
+            try:
+                self._obs.stop(); self._obs.join(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
+            self._obs = None
+        if self._wecker:
+            self._wecker.cancel(); self._wecker = None
+
+    def melden_datei(self, eingang: dict, p: Path) -> None:
+        if not self.a.ist_kandidat(p):
+            return
+        with self._lock:
+            try:
+                g = p.stat().st_size
+            except OSError:
+                return
+            self._warteschlange[str(p)] = (eingang, time.monotonic(), g)
+
+    def _abarbeiten(self) -> None:
+        """Wartet, bis eine gemeldete Datei fertig kopiert ist (Größe ruhig), dann verarbeiten. Wacht nur bei Ereignissen auf."""
+        while not self._halt.wait(0.5):
+            fertig = []
+            with self._lock:
+                for k, (e, t, g) in list(self._warteschlange.items()):
+                    try:
+                        jetzt_g = Path(k).stat().st_size
+                    except OSError:
+                        self._warteschlange.pop(k, None); continue
+                    if jetzt_g != g:
+                        self._warteschlange[k] = (e, time.monotonic(), jetzt_g)
+                    elif time.monotonic() - t >= RUHE_S:
+                        fertig.append((e, Path(k))); self._warteschlange.pop(k, None)
+            for e, p in fertig:
+                if not ab.jetzt_lesen(e, self.a.uhr()):
+                    continue                 # „nur nachts“: der Wecker sieht den Eingang um 22 Uhr durch
+                try:
+                    self.a.verarbeiten(e, p)
+                except Exception as ex:  # noqa: BLE001
+                    self.a.melden(f"{p.name}: {ex}")
+
+    def nachholen(self) -> int:
+        n = 0
+        for e in self.a.z.eingaenge():
+            try:
+                n += self.a.durchsehen(e)
+            except Exception as ex:  # noqa: BLE001
+                self.a.melden(f"{e.get('name')}: {ex}")
+        return n
+
+    def _wecker_stellen(self) -> None:
+        if not any(e.get("wann") == "nachts" for e in self.a.z.eingaenge()):
+            return
+        jetzt = self.a.uhr()
+        ziel = ab.naechste_nacht(jetzt)
+        warte = max(1.0, (ziel - jetzt).total_seconds()) if ziel > jetzt else 1.0
+        if ab.in_nachtfenster(jetzt):
+            warte = 8 * 3600            # im Fenster: nach dem Nachholen erst wieder in der nächsten Nacht
+
+        def los():
+            self.nachholen(); self._wecker_stellen()
+        self._wecker = threading.Timer(warte, los); self._wecker.daemon = True; self._wecker.start()

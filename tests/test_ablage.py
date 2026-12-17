@@ -1,0 +1,155 @@
+"""Ablage wie Hazel: Dateiname nach Muster, Regeln vor KI, Testbetrieb vs. automatisch ab 80 %, Kopie/Verschieben, Rückgängig,
+Nachtfenster, Regel aus Korrektur, Fragen im Chat. Firmen erfunden (wie im Klick-Dummy)."""
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from protokoll_ki import ablage as ab
+from protokoll_ki.ablage_dienst import Ablage, neuer_eingang, pfad_aufloesen
+from protokoll_ki.ablage_lesen import ki_erkennen, regeln_erkennen
+
+ERK = {"art": "Rechnung", "absender": "Bootswerft Seeblick GmbH", "datum": "10.12.2026", "nummer": "R-2026-1234",
+       "betrag": "2.380,00 €", "sicher": 92, "wie": "KI: Kopf „Rechnung“"}
+HEUTE = datetime(2026, 12, 16, 8, 12)
+
+
+def test_dateiname_nach_muster():
+    assert ab.dateiname(ab.MUSTER, ERK) == "2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf"
+    ohne_nr = {"art": "Vertrag", "absender": "Reinigungsdienst Klar", "datum": "01.12.2026", "nummer": ""}
+    assert ab.dateiname(ab.MUSTER, ohne_nr) == "2026-12-01_Reinigungsdienst-Klar_Vertrag.pdf"
+    unbekannt = {"art": "?", "absender": "?", "datum": "?", "nummer": ""}
+    assert ab.dateiname(ab.MUSTER, unbekannt, heute=HEUTE) == "2026-12-16_Scan.pdf"
+    assert ab.dateiname("{Jahr}-{Monat} {Absender} {Betrag}", ERK) == "2026-12 Bootswerft-Seeblick 2-380-00.pdf"
+
+
+def test_regel_geht_vor_ki():
+    regel = ab.neue_regel("absender", "Bootswerft Seeblick", "Rechnungen/{Jahr}/Bootswerft Seeblick")
+    ein = {"auto": False}
+    vs = ab.entscheiden("/e/Scan_20261216_0812.pdf", {**ERK, "sicher": 40}, [regel], ein)
+    assert vs["ziel"] == "Rechnungen/2026/Bootswerft Seeblick" and vs["sicher"] == 99
+    assert vs["wie"] == "Regel „Absender enthält „Bootswerft Seeblick““" and vs["automatisch"] is False    # Testbetrieb
+    assert ab.entscheiden("/e/a.pdf", ERK, [regel], {"auto": True})["automatisch"] is True
+    umlaut = ab.neue_regel("absender", "Muller", "X")
+    assert ab.regel_passt(umlaut, {"absender": "Müller GmbH"}) is False and ab.regel_passt(ab.neue_regel("absender", "Mueller", "X"), {"absender": "Müller GmbH"})
+    assert ab.regel_passt(ab.neue_regel("art", "Quittung", "B", op="ist"), {"art": "quittung"})
+
+
+def test_automatisch_erst_ab_80_prozent():
+    ein = {"auto": True}
+    assert ab.entscheiden("/e/IMG_4471.jpg", {**ERK, "art": "Lieferschein", "sicher": 92}, [], ein)["automatisch"] is True
+    vs = ab.entscheiden("/e/Dokument (3).pdf", {**ERK, "art": "Vertrag", "sicher": 79}, [], ein)
+    assert vs["automatisch"] is False and vs["ziel"] == "Verträge/Bootswerft Seeblick"
+    unklar = ab.entscheiden("/e/Scan.pdf", {"art": "?", "absender": "?", "datum": "?", "sicher": 95}, [], ein)
+    assert unklar["automatisch"] is False and unklar["ziel"] == ""
+    assert ab.entscheiden("/e/IMG.jpg", {**ERK, "art": "Lieferschein"}, [], ein)["ziel"] == "Lieferscheine/2026-12"
+    assert ab.entscheiden("/e/IMG.jpg", ERK, [], {"auto": False})["automatisch"] is False
+
+
+def _eingang(tmp_path, auto, kopie=True):
+    e = tmp_path / "eingang"; e.mkdir(exist_ok=True)
+    return e, neuer_eingang("Scanner-Eingang", str(e), auto=auto, kopie=kopie)
+
+
+def test_kopie_verschieben_und_rueckgaengig(tmp_path):
+    e, ein = _eingang(tmp_path, True)
+    basis = tmp_path / "ablage"
+    for kopie in (True, False):
+        q = e / "Scan_20261216_0812.pdf"; q.write_bytes(b"%PDF-1.4 test")
+        vs = ab.entscheiden(str(q), ERK, [], ein)
+        h = ab.ausfuehren(vs, q, basis, kopie, tmp_path / "orig", "Scanner-Eingang", "Paula Probe", HEUTE)
+        assert Path(h["ziel_pfad"]).read_bytes() == b"%PDF-1.4 test"
+        assert q.exists() is kopie
+        assert h["wie"].startswith("bestätigt von Paula Probe · KI 92 %")
+        zurueck = ab.rueckgaengig(h)
+        assert Path(zurueck).read_bytes() == b"%PDF-1.4 test" and not Path(h["ziel_pfad"]).exists() and h["zurueck"]
+        for f in e.iterdir():
+            f.unlink()
+
+
+def test_nie_ueberschreiben_und_bild_wird_pdf(tmp_path):
+    from PIL import Image
+    e, ein = _eingang(tmp_path, True)
+    basis = tmp_path / "ablage"
+    vs = ab.entscheiden("x", {**ERK, "art": "Lieferschein", "absender": "Elektro Bauer KG", "nummer": "LS 88123", "datum": "15.12.2026"}, [], ein)
+    assert vs["name"] == "2026-12-15_Elektro-Bauer_Lieferschein_LS-88123.pdf"
+    for i in range(2):
+        bild = e / "IMG_4471.jpg"; Image.new("RGB", (40, 60), "white").save(bild)
+        h = ab.ausfuehren(vs, bild, basis, False, tmp_path / "orig", "Belege vom iPhone")
+    assert Path(h["ziel_pfad"]).name == "2026-12-15_Elektro-Bauer_Lieferschein_LS-88123 (2).pdf"
+    assert Path(h["ziel_pfad"]).read_bytes()[:5] == b"%PDF-" and not bild.exists() and h["gesichert"]
+    assert ab.rueckgaengig(h).endswith("IMG_4471.jpg") and bild.exists()
+
+
+def test_nachtfenster():
+    assert ab.in_nachtfenster(datetime(2026, 12, 16, 23, 0)) and ab.in_nachtfenster(datetime(2026, 12, 17, 5, 59))
+    assert not ab.in_nachtfenster(datetime(2026, 12, 17, 6, 0)) and not ab.in_nachtfenster(datetime(2026, 12, 16, 21, 59))
+    assert ab.jetzt_lesen({"wann": "sofort"}, datetime(2026, 12, 16, 12, 0))
+    assert not ab.jetzt_lesen({"wann": "nachts"}, datetime(2026, 12, 16, 12, 0))
+    assert ab.naechste_nacht(datetime(2026, 12, 16, 12, 0)) == datetime(2026, 12, 16, 22, 0)
+
+
+def test_regel_aus_korrektur():
+    r = ab.regel_aus_korrektur(ERK, "Rechnungen/2026/Bootswerft Seeblick", "Werft/2026/Rechnungen")
+    assert r["wert"] == "Bootswerft Seeblick" and r["ziel"] == "Werft/{Jahr}/Rechnungen" and r["quelle"] == "aus Korrektur"
+    assert ab.regel_aus_korrektur({"absender": "?"}, "", "X") is None
+    assert ab.regel_aus_korrektur(ERK, "A", "A") is None
+
+
+def test_dienst_testbetrieb_dann_automatisch(tmp_path):
+    ordner = tmp_path / "zustand"
+    a = Ablage(ordner, uhr=lambda: HEUTE)
+    e, ein = _eingang(tmp_path, False)
+    a.z.set("eingaenge", [ein]); a.z.set("einstellung", {"ziel_basis": str(tmp_path / "ablage")})
+    pdf = e / "Rechnung.pdf"
+    _pdf_mit_text(pdf, "Bootswerft Seeblick GmbH\nRechnung Nr. R-2026-1234\nDatum 10.12.2026\nGesamtbetrag 2.380,00 €")
+    vs = a.verarbeiten(ein, pdf)
+    assert vs and "id" in vs and len(a.z.vorschlaege()) == 1                     # Testbetrieb: nur Vorschlag
+    assert a.verarbeiten(ein, pdf) is None                                        # nicht doppelt
+    h, regel = a.ablegen(vs["id"], ziel="Werft/2026", wer="Paula Probe")
+    assert Path(h["ziel_pfad"]).exists() and pdf.exists() and regel["ziel"] == "Werft/{Jahr}"     # Kopie, Regel-Vorschlag
+    a.regel_dazu(regel)
+    assert a.z.vorschlaege() == [] and a.stand_schreiben()["vorschlaege"] == 0
+    a.zurueck(h["id"])
+    assert not Path(h["ziel_pfad"]).exists() and a.z.verlauf()[0]["zurueck"]
+    # automatisch: Regel trifft → 99 % → selbst abgelegt
+    ein["auto"] = True; a.z.set("eingaenge", [ein])
+    pdf2 = e / "Rechnung2.pdf"
+    _pdf_mit_text(pdf2, "Bootswerft Seeblick GmbH\nRechnung Nr. R-2026-1301\nDatum 16.12.2026")
+    h2 = a.verarbeiten(ein, pdf2)
+    assert h2["wie"].startswith("automatisch · Regel") and "Werft/2026" in h2["ziel_pfad"]
+    assert "1 hat die App selbst abgelegt" in ab.heute_text(a.z.verlauf(), a.z.vorschlaege(), HEUTE)
+    assert ab.suchen("Seeblick 1301", a.z.verlauf(), tmp_path / "ablage")[0]["name"].endswith("R-2026-1301.pdf")
+    a.pausieren(3600)
+    assert a.verarbeiten(ein, e / "nix.pdf") is None and a.pausiert()
+
+
+def _pdf_mit_text(pfad, text):
+    from reportlab.pdfgen import canvas
+    c = canvas.Canvas(str(pfad))
+    y = 800
+    for z in text.splitlines():
+        c.drawString(50, y, z); y -= 20
+    c.save()
+
+
+def test_erkennung_ohne_modell_und_mit_ki():
+    t = "Elektro Bauer KG\nLieferschein Nr. LS 88123\nDatum: 15.12.2026"
+    e = regeln_erkennen(t)
+    assert e["art"] == "Lieferschein" and e["datum"] == "15.12.2026" and e["sicher"] <= 60 and e["absender"] == "Elektro Bauer KG"
+    antwort = '{"art": "rechnung", "absender": "Bootswerft Seeblick GmbH", "datum": "10.12.2026", "nummer": "R-2026-1234", "sicher": 97, "ziel": "Gibt es nicht"}'
+    k = ki_erkennen("…", lambda s, t: antwort, ["Rechnungen", "Belege"])
+    assert k["art"] == "Rechnung" and k["sicher"] == 97 and k["ziel"] == ""
+    assert ki_erkennen("…", lambda s, t: '{"art": "Kuchen", "sicher": 90}', [])["sicher"] <= 50
+
+
+def test_smb_pfad():
+    assert pfad_aufloesen("smb://server/Scan/Peter") == Path("/Volumes/Scan/Peter")
+    assert str(pfad_aufloesen("~/x")).endswith("/x")
+
+
+def test_eingang_vorgaben():
+    e = neuer_eingang("Handy-Scans", "~/Scans")
+    assert e["auto"] is False and e["kopie"] is True and e["wann"] == "sofort"
+    with pytest.raises(ValueError):
+        neuer_eingang("", "x")

@@ -1,0 +1,67 @@
+# Protokoll KI — freie KI auf dem Mac
+
+Eine eigenständige Mac-App (keine Verbindung zu KAI): **KI-Chat**, der zusätzlich **Protokolle** schreibt, eine **Ablage wie Hazel**
+für Eingangsordner und **Scannen** mit iPhone oder Handy. Alles rechnet auf diesem Mac. Ins Internet geht die App nur, wenn unter
+*Einstellungen → Allgemein → Modelle auf diesem Mac* ausdrücklich ein Modell geladen wird.
+
+Grundlage: die Mac-App „KAI KI“ (Modelle mit fester Version und Prüfsumme, llama.cpp, Whisper, feste Vorlese-Stimme, Netzwache,
+Aussehen, Autostart, Browser-Zugang). Alles, was mit KAI zu tun hatte (Kopplung, Aufträge, Training, Aufräumen/Postfach), ist entfernt.
+
+## Installieren
+1. Release laden: <https://github.com/surfer2005/protokoll-ki/releases/latest> → `Protokoll-KI-macOS-….dmg` (oder `.zip`).
+2. „Protokoll KI“ in *Programme* ziehen. Die App ist **nicht bei Apple signiert**: beim ersten Öffnen **Rechtsklick → Öffnen**
+   (bzw. *Systemeinstellungen → Datenschutz & Sicherheit → „Trotzdem öffnen“*).
+3. *Einstellungen → Allgemein → Modelle auf diesem Mac*: das Antwortmodell (Vorgabe Qwen3.5 9B, ca. 6,6 GB) und **Whisper** (Abschrift)
+   laden; für „Vorlesen“ zusätzlich Qwen3-TTS.
+4. *Einstellungen → Protokolle*: deinen Namen (für den Stempel), Briefpapier (Logo, Firma, Farbe, Fußzeile) und den Speicherort.
+
+Voraussetzung: Mac mit Apple-Chip (M1–M4), macOS 13 oder neuer (Ton des Macs aufnehmen braucht ScreenCaptureKit).
+
+## Was die App kann
+- **Chat** mit Gesprächsliste (suchen, umbenennen, löschen) und „Vorlesen“ unter jeder Antwort (feste Männerstimme).
+  Im Chat auch: „Protokoll erstellen“, „Was ist heute reingekommen?“, „Wo liegt …?“, „schick das Protokoll (per WhatsApp)“.
+- **Aufnahme**: nur Mikrofon oder Mikrofon + Ton des Macs (Teams, Zoom …). Vor „Ton des Macs“ Pflicht-Bestätigung
+  „Alle Teilnehmer wurden informiert und sind einverstanden“ (§ 201 StGB). Abschrift mit Whisper; **der Ton wird danach gelöscht**.
+- **Protokolle** nach Vorlage (Besprechungsprotokoll · Telefonnotiz · Begehung / Abnahme, eigene Vorlagen als Datei weitergebbar).
+  Was die KI nicht verstanden hat, steht gelb als „? – bitte ergänzen“. **Freigeben** geht erst, wenn alles ausgefüllt ist; danach
+  Stempel „FREIGEGEBEN · Datum · Name“, das Protokoll ist gesperrt, PDF und Word liegen im Speicherort (Mac, Netzlaufwerk,
+  iCloud- oder OneDrive-Ordner).
+- **Versenden**: fertige Mail in Apple Mail bzw. Outlook mit Anhang öffnen oder WhatsApp am Mac mit Text (PDF in der Zwischenablage,
+  ⌘V im Chat) — **gesendet wird nie von der App**, „Senden“ drückst du. Empfänger aus Teilnehmern/Namensliste, Textvorschlag förmlich,
+  kollegial oder kurz, Versand-Vermerk am Protokoll.
+- **Namen**: Name, Funktion, E-Mail, Handy; Übernahme aus Excel/CSV.
+- **Ablage wie Hazel**: Eingangsordner beobachten (Ereignisse, kein Takt), PDFs/Bilder lesen (PDF-Text, sonst Apples Texterkennung),
+  Art/Absender/Datum/Nummer/Betrag erkennen, nach Muster umbenennen, in Zielordner legen. Je Eingang „Automatisch ablegen“
+  (aus = Testbetrieb, nur Vorschläge; an = ab 80 % selbst), Kopie oder Verschieben, sofort oder nur nachts (22–6 Uhr).
+  Vorschläge · Verlauf mit Rückgängig · Regeln (gehen vor der KI; nach einer Korrektur schlägt die App eine Regel vor).
+- **Hintergrunddienst** (wie HazelHelper): startet beim Anmelden ohne Fenster, Symbol in der Menüleiste (Stand, Pausieren, Ablage,
+  Scannen). Getrennt davon: „Protokoll KI beim Anmelden öffnen“. Das Modell lädt der Dienst nur, wenn eine Datei kommt.
+- **Scannen**: „iPhone als Scanner verwenden“ (Integrationskamera) und für Kollegen die Handy-Scan-Seite über den Browser-Zugang
+  (Kanten finden, Zuschnitt mit ziehbaren Ecken, Drehen/Helligkeit/Kontrast/SW — wie der Beleg-Scanner in KAI; mehrere Seiten = ein PDF
+  im Eingang „Handy-Scans“, durchsuchbar über Apples Texterkennung).
+- **Browser-Zugang** im Firmennetz: HTTPS mit eigenem Zertifikat (QR-Profil fürs iPhone, Zertifikat für Windows), Port wählbar,
+  Schalter „Anmeldung mit Benutzer und Kennwort“ (an = Benutzer je Person, jeder sieht nur Eigenes; aus = ohne Anmeldung, alle sehen
+  alles). Im Browser: Chat, Protokolle (Entwurf aus Notizen, Lücken füllen, freigeben, PDF laden), Scannen.
+- **Einstellungen**: Protokolle · Chat & Stimme · Browser-Zugang · Allgemein (Sprache DE/EN, Hell/Wie macOS/Dunkel, Modelle laden/
+  entfernen mit Prüfung, Verbindungen nach außen).
+
+## Datenschutz und Netz
+- Daten: `~/Library/Application Support/Protokoll-KI/` (Einstellungen, Protokolle, Gespräche, Ablage-Zustand, Modelle).
+- Jede ausgehende Verbindung wird protokolliert (`verbindungen/verbindungen.jsonl`) und unter *Einstellungen → Allgemein* angezeigt;
+  erlaubt sind lokales Netz und ausdrücklich ausgelöste Vorgänge (Laden von Modellen). Nichts wird verhindert — nachweisbar.
+- Modelle und llama.cpp: feste Revision + SHA-256 (`protokoll_ki/pruefung.py`); weicht eine Datei ab, startet sie nicht.
+- OpenCV.js 4.9.0 für den Handy-Scan liegt in der App (`protokoll_ki/web/`, Apache 2.0, Prüfsumme in `scanner_dateien.py`).
+
+## Freigaben, die macOS beim ersten Mal fragt
+Mikrofon · „Bildschirm- und Systemaudioaufnahme“ (Ton des Macs) · Automation für Mail/Outlook (Mail öffnen).
+
+## Entwickeln
+Quelle liegt im KAI-Repo unter `edge/protokoll-ki/` und wird hierher gespiegelt. Prüfungen: `python -m pytest -q tests`
+(laufen auch unter Linux, Fenster ohne Bildschirm). Release: Version in `protokoll_ki/__init__.py` anheben, Tag `vX.Y.Z` pushen →
+GitHub baut die App (macOS arm64), prüft den Start und legt ZIP + DMG ans Release.
+
+Nur am Mac prüfbar (Testprotokoll): Aufnahme Mac-Ton (ScreenCaptureKit), Mikrofon, Whisper/llama.cpp/Stimme, Apples Texterkennung,
+Continuity Camera, Menüleiste und LaunchAgent, Mail/Outlook/WhatsApp öffnen, Kamera im Handy-Browser.
+
+Abhängigkeiten: PySide6 (LGPL), requests (Apache), pypdfium2 (Apache/BSD), Pillow (HPND), reportlab (BSD), python-docx (MIT),
+openpyxl (MIT), watchdog (Apache), pyobjc (MIT), OpenCV.js (Apache). Modelle: Qwen (Apache 2.0), Whisper (MIT).

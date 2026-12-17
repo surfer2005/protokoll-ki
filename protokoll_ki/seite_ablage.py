@@ -1,0 +1,297 @@
+"""Seite „Ablage“ (wie Hazel, Klick-Dummy „Protokoll KI“): Eingangsordner mit Schalter „Automatisch ablegen“ (aus = Testbetrieb),
+Kopie/Verschieben, sofort/nur nachts; darunter Vorschläge · Verlauf (mit Rückgängig) · Regeln (gehen vor KI) mit Dateinamen-Muster
+und Arten."""
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
+
+from . import ablage as ab
+from .ablage_dienst import neuer_eingang, pfad_aufloesen
+from .aussehen import farbe, primaer, ton
+from .bausteine import Schalter
+from .seite_protokolle import karte, leise
+
+
+class AblageSeite(QWidget):
+    zum_scannen = Signal()
+    eingaenge_geaendert = Signal()
+
+    def __init__(self, ablage, wer: str = ""):
+        super().__init__()
+        self.a = ablage
+        self.wer = wer
+        self.edit = None
+        self.regel_vorschlag = None
+        v = QVBoxLayout(self)
+        v.addWidget(leise("Die App beobachtet Eingangsordner, liest neue PDFs und Bilder, benennt sie um und legt sie ab – wie Hazel, aber "
+                          "die KI liest den Inhalt. Alles auf diesem Mac."))
+        self.eingaenge = QVBoxLayout(); v.addLayout(self.eingaenge)
+        z = QHBoxLayout()
+        b = QPushButton("+ Eingangsordner"); b.clicked.connect(self.eingang_neu)
+        s = QPushButton("Scannen …"); s.clicked.connect(self.zum_scannen.emit)
+        z.addWidget(b); z.addWidget(s); z.addStretch(); v.addLayout(z)
+        self.reiter = QTabWidget(); v.addWidget(self.reiter, 1)
+        self.vs = QWidget(); self.vs_lay = QVBoxLayout(self.vs)
+        vs_rollen = QScrollArea(); vs_rollen.setWidgetResizable(True); vs_rollen.setWidget(self.vs); vs_rollen.setFrameShape(QFrame.NoFrame)
+        self.reiter.addTab(vs_rollen, "Vorschläge")
+        self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Datei", "Abgelegt als", "Wie", ""])
+        self.verlauf.verticalHeader().hide(); self.verlauf.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.verlauf.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        vw = QWidget(); vl = QVBoxLayout(vw); vl.addWidget(self.verlauf)
+        vl.addWidget(leise("Rückgängig legt die Datei wieder mit altem Namen in den Eingang und löscht die Kopie bzw. holt das Original zurück."))
+        self.reiter.addTab(vw, "Verlauf")
+        self.regeln_w = QWidget(); self._regeln_bauen(); self.reiter.addTab(self.regeln_w, "Regeln")
+        self.uhr = QTimer(self); self.uhr.timeout.connect(self.auffrischen_wenn_geaendert); self._stand = None
+
+    # ---------- Eingänge ----------
+    def _eingaenge_zeigen(self):
+        while self.eingaenge.count():
+            w = self.eingaenge.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        for e in self.a.z.eingaenge():
+            k, kv = karte()
+            kopf = QHBoxLayout(); kopf.addWidget(QLabel(f"<b>{e['name']}</b>")); kopf.addStretch()
+            plak = QLabel("Aktiv – legt selbst ab" if e.get("auto") else "Testbetrieb – nur Vorschläge")
+            plak.setStyleSheet(f"background:{farbe('primaer_weich') if e.get('auto') else '#FFF3B0'}; color:#222; border-radius:8px; padding:1px 8px")
+            kopf.addWidget(plak)
+            weg = QPushButton("Entfernen"); weg.clicked.connect(lambda _=False, e=e: self.eingang_weg(e)); kopf.addWidget(weg)
+            kv.addLayout(kopf)
+            da = pfad_aufloesen(e["pfad"]).is_dir()
+            kv.addWidget(leise(f"{e.get('ort', '')} · <code>{e['pfad']}</code> · PDF, JPG, PNG, HEIC" + ("" if da else " · <b>Ordner nicht erreichbar</b>")))
+            sz = QHBoxLayout(); sch = Schalter("Automatisch ablegen"); sch.setChecked(bool(e.get("auto")))
+            sch.toggled.connect(lambda an, e=e: self._setzen(e, auto=an))
+            text = QLabel("<b>Automatisch ablegen</b><br>" + ("Sichere Treffer (ab 80 %) legt die App selbst ab. Unsichere bleiben als Vorschlag."
+                                                            if e.get("auto") else "Aus: Testbetrieb. Jede Datei kommt als Vorschlag und wird "
+                                                            "erst nach deinem Klick abgelegt."))
+            text.setWordWrap(True)
+            sz.addWidget(sch, 0, Qt.AlignTop); sz.addWidget(text, 1); kv.addLayout(sz)
+            r = QHBoxLayout()
+            kop = QComboBox(); kop.addItem("Kopie ablegen, Original bleibt im Eingang", True); kop.addItem("Original verschieben", False)
+            kop.setCurrentIndex(0 if e.get("kopie", True) else 1); kop.activated.connect(lambda _i, e=e, kop=kop: self._setzen(e, kopie=kop.currentData()))
+            wann = QComboBox(); wann.addItem("Sofort, sobald eine Datei kommt", "sofort"); wann.addItem("Nur nachts (22–6 Uhr)", "nachts")
+            wann.setCurrentIndex(1 if e.get("wann") == "nachts" else 0)
+            wann.activated.connect(lambda _i, e=e, w=wann: self._setzen(e, wann=w.currentData()))
+            r.addWidget(QLabel("Original")); r.addWidget(kop, 1); r.addWidget(QLabel("Wann lesen")); r.addWidget(wann, 1)
+            kv.addLayout(r)
+            self.eingaenge.addWidget(k)
+
+    def _setzen(self, e: dict, **werte):
+        with self.a.z.sperre():
+            l = self.a.z.eingaenge()
+            for x in l:
+                if x["id"] == e["id"]:
+                    x.update(werte)
+            self.a.z.set("eingaenge", l)
+        self.eingaenge_geaendert.emit()
+        QTimer.singleShot(0, self.auffrischen)
+
+    def eingang_neu(self):
+        pfad = QFileDialog.getExistingDirectory(self, "Eingangsordner wählen (Mac, Netzlaufwerk, iCloud- oder OneDrive-Ordner)", str(Path.home()))
+        if not pfad:
+            return
+        name, ok = QInputDialog.getText(self, "Eingangsordner", "Name:", text=Path(pfad).name)
+        if not ok or not name.strip():
+            return
+        ort = ("Netzlaufwerk" if pfad.startswith("/Volumes/") else "iCloud Drive" if "Mobile Documents" in pfad
+               else "OneDrive / SharePoint" if "CloudStorage" in pfad else "Auf diesem Mac")
+        with self.a.z.sperre():
+            l = self.a.z.eingaenge(); l.append(neuer_eingang(name, pfad, ort)); self.a.z.set("eingaenge", l)
+        self.eingaenge_geaendert.emit(); self.auffrischen()
+
+    def eingang_weg(self, e):
+        if QMessageBox.question(self, "Eingang entfernen", f"„{e['name']}“ nicht mehr beobachten? (Dateien bleiben, wo sie sind.)") != QMessageBox.Yes:
+            return
+        with self.a.z.sperre():
+            self.a.z.set("eingaenge", [x for x in self.a.z.eingaenge() if x["id"] != e["id"]])
+        self.eingaenge_geaendert.emit(); self.auffrischen()
+
+    # ---------- Vorschläge ----------
+    def _vorschlaege_zeigen(self):
+        while self.vs_lay.count():
+            it = self.vs_lay.takeAt(0)
+            if it.widget():
+                it.widget().deleteLater()
+            elif it.layout():
+                while it.layout().count():
+                    x = it.layout().takeAt(0).widget()
+                    if x:
+                        x.deleteLater()
+        vl = self.a.z.vorschlaege()
+        self.reiter.setTabText(0, f"Vorschläge ({len(vl)})" if vl else "Vorschläge")
+        if self.regel_vorschlag:
+            k, kv = karte()
+            r = self.regel_vorschlag
+            kv.addWidget(QLabel(f"Abgelegt. Daraus eine Regel machen? <b>{ab.regel_text(r)}</b> → <code>{r['ziel']}</code>"))
+            z = QHBoxLayout(); ja = QPushButton("Regel anlegen"); primaer(ja); nein = QPushButton("Nein")
+            ja.clicked.connect(self._regel_ja); nein.clicked.connect(lambda: (setattr(self, "regel_vorschlag", None), self.auffrischen()))
+            z.addWidget(ja); z.addWidget(nein); z.addStretch(); kv.addLayout(z); self.vs_lay.addWidget(k)
+        if not vl:
+            self.vs_lay.addWidget(leise("Keine offenen Vorschläge.")); self.vs_lay.addStretch(); return
+        z = QHBoxLayout(); alle = QPushButton("Alle sicheren ablegen"); primaer(alle); alle.clicked.connect(self._alle)
+        test = any(not e.get("auto") for e in self.a.z.eingaenge())
+        z.addWidget(alle); z.addWidget(leise("Testbetrieb: nichts wird ohne deinen Klick verschoben oder kopiert." if test
+                                              else "Hier warten nur noch unsichere Treffer auf dich."), 1)
+        w = QWidget(); w.setLayout(z); self.vs_lay.addWidget(w)
+        basis = pfad_aufloesen(self.a.z.einstellung()["ziel_basis"])
+        from .ablage_lesen import unterordner
+        ziele = unterordner(basis)
+        for x in vl:
+            k, kv = karte()
+            if int(x.get("sicher") or 0) < 60:
+                k.setStyleSheet(k.styleSheet().replace(farbe("linie"), "#C9A227"))
+            kopf = QHBoxLayout(); kopf.addWidget(QLabel(f"<b><code>{Path(x['datei']).name}</code></b>")); kopf.addStretch()
+            kopf.addWidget(QLabel(f"sicher {x.get('sicher', 0)} %")); kv.addLayout(kopf)
+            e = x.get("erkennung") or {}
+            erkannt = ("<span style='background:#FFF3B0;color:#222'>? – bitte zuordnen</span>" if not ab.bekannt(e.get("art")) else
+                       " · ".join(str(e.get(k)) for k in ("art", "absender", "datum", "nummer", "betrag") if ab.bekannt(e.get(k))))
+            kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Erkannt</span><br>{erkannt}"))
+            kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Neuer Name</span><br><code>{x['name']}</code>"))
+            if self.edit == x["id"]:
+                cb = QComboBox(); cb.setEditable(True); cb.addItem(""); cb.addItems(ziele); cb.setCurrentText(x.get("ziel") or "")
+                ok = QPushButton("Übernehmen"); ok.clicked.connect(lambda _=False, x=x, cb=cb: self._ablegen(x, cb.currentText().strip()))
+                z = QHBoxLayout(); z.addWidget(QLabel("Zielordner")); z.addWidget(cb, 1); z.addWidget(ok); kv.addLayout(z)
+            else:
+                kv.addWidget(QLabel(f"<span style='color:{farbe('leise')}'>Zielordner</span><br>" + (f"<code>{x['ziel']}</code>" if x.get("ziel")
+                                    else "<span style='background:#FFF3B0;color:#222'>? – bitte wählen</span>")))
+            kv.addWidget(leise(f"Warum: {x.get('wie', '')}"))
+            z = QHBoxLayout()
+            b = QPushButton("Ablegen"); primaer(b); b.setEnabled(bool(x.get("ziel"))); b.clicked.connect(lambda _=False, x=x: self._ablegen(x, None))
+            ae = QPushButton("Ziel ändern"); ae.clicked.connect(lambda _=False, x=x: (setattr(self, "edit", x["id"]), self.auffrischen()))
+            ue = QPushButton("Überspringen"); ue.clicked.connect(lambda _=False, x=x: (self.a.ueberspringen(x["id"]), self.auffrischen()))
+            an = QPushButton("Datei ansehen"); an.clicked.connect(lambda _=False, x=x: self._ansehen(x["datei"]))
+            for w_ in (b, ae, ue, an):
+                z.addWidget(w_)
+            z.addStretch(); kv.addLayout(z)
+            self.vs_lay.addWidget(k)
+        self.vs_lay.addStretch()
+
+    def _ansehen(self, p):
+        from . import macos
+        try:
+            macos.oeffnen(p)
+        except macos.MacFehler as ex:
+            QMessageBox.information(self, "Datei", str(ex))
+
+    def _ablegen(self, x, ziel):
+        try:
+            _h, regel = self.a.ablegen(x["id"], ziel=ziel if ziel is not None else None, wer=self.wer)
+        except (OSError, ValueError, KeyError) as ex:
+            QMessageBox.warning(self, "Ablegen", str(ex)); return
+        self.edit = None
+        self.regel_vorschlag = regel
+        self.auffrischen()
+
+    def _alle(self):
+        n = self.a.alle_sicheren(self.wer)
+        self.regel_vorschlag = None; self.auffrischen()
+        QMessageBox.information(self, "Ablage", f"{n} Dateien abgelegt.")
+
+    def _regel_ja(self):
+        self.a.regel_dazu(self.regel_vorschlag); self.regel_vorschlag = None; self.auffrischen()
+
+    # ---------- Verlauf ----------
+    def _verlauf_zeigen(self):
+        v = self.a.z.verlauf()[:300]
+        self.verlauf.setRowCount(len(v))
+        for i, h in enumerate(v):
+            werte = [h["zeit"].replace("T", " ")[:16], f"{h['datei']}\n{h.get('ein', '')}", f"{h['ziel']}/{h['name']}", h["wie"]]
+            for j, w in enumerate(werte):
+                self.verlauf.setItem(i, j, QTableWidgetItem(w))
+            if h.get("zurueck"):
+                self.verlauf.setItem(i, 4, QTableWidgetItem("rückgängig gemacht"))
+            else:
+                b = QPushButton("Rückgängig"); b.clicked.connect(lambda _=False, h=h: self._zurueck(h)); self.verlauf.setCellWidget(i, 4, b)
+        self.verlauf.resizeRowsToContents()
+
+    def _zurueck(self, h):
+        try:
+            self.a.zurueck(h["id"])
+        except (OSError, KeyError) as ex:
+            QMessageBox.warning(self, "Rückgängig", f"Ging nicht: {ex}")
+        self.auffrischen()
+
+    # ---------- Regeln ----------
+    def _regeln_bauen(self):
+        v = QVBoxLayout(self.regeln_w)
+        k, kv = karte("Regeln"); kv.addWidget(leise("Regeln gehen vor. Die KI entscheidet nur, wo keine Regel passt."))
+        self.regeln = QTableWidget(0, 4); self.regeln.setHorizontalHeaderLabels(["Wenn", "Dann ablegen in", "Entstanden", ""])
+        self.regeln.verticalHeader().hide(); self.regeln.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.regeln.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch); kv.addWidget(self.regeln)
+        b = QPushButton("+ Regel"); b.clicked.connect(self._regel_neu); kv.addWidget(b, 0, Qt.AlignLeft); v.addWidget(k)
+        k, kv = karte("Dateiname")
+        self.muster = QLineEdit(); self.muster.editingFinished.connect(self._muster); kv.addWidget(self.muster)
+        kv.addWidget(leise("Bausteine: {Datum} {Absender} {Art} {Nummer} {Betrag} {Jahr} {Monat}. Beispiel: "
+                           "<code>2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf</code>"))
+        z = QHBoxLayout(); z.addWidget(QLabel("Ablageordner (Ziel)")); self.basis = QLineEdit(); self.basis.editingFinished.connect(self._basis)
+        w = QPushButton("Ordner wählen …"); w.clicked.connect(self._basis_waehlen); z.addWidget(self.basis, 1); z.addWidget(w); kv.addLayout(z)
+        v.addWidget(k)
+        k, kv = karte("Arten"); kv.addWidget(QLabel(" · ".join(ab.ARTEN))); kv.addWidget(leise("Diese Arten erkennt die KI.")); v.addWidget(k)
+        v.addStretch()
+
+    def _regeln_zeigen(self):
+        rl = self.a.z.regeln()
+        self.regeln.setRowCount(len(rl))
+        for i, r in enumerate(rl):
+            self.regeln.setItem(i, 0, QTableWidgetItem(ab.regel_text(r))); self.regeln.setItem(i, 1, QTableWidgetItem(r["ziel"]))
+            self.regeln.setItem(i, 2, QTableWidgetItem(r.get("quelle", "")))
+            b = QPushButton("Löschen"); b.clicked.connect(lambda _=False, r=r: self._regel_weg(r)); self.regeln.setCellWidget(i, 3, b)
+        e = self.a.z.einstellung()
+        self.muster.setText(e["muster"]); self.basis.setText(e["ziel_basis"])
+
+    def _regel_neu(self):
+        feld, ok = QInputDialog.getItem(self, "Regel", "Wenn …", ["Absender enthält", "Art ist", "Text enthält"], 0, False)
+        if not ok:
+            return
+        wert, ok = QInputDialog.getText(self, "Regel", f"{feld} …")
+        if not ok or not wert.strip():
+            return
+        ziel, ok = QInputDialog.getText(self, "Regel", "Dann ablegen in (Unterordner, Bausteine wie {Jahr} erlaubt):")
+        if not ok or not ziel.strip():
+            return
+        f = {"Absender enthält": ("absender", "enthaelt"), "Art ist": ("art", "ist"), "Text enthält": ("text", "enthaelt")}[feld]
+        self.a.regel_dazu(ab.neue_regel(f[0], wert, ziel, f[1])); self.auffrischen()
+
+    def _regel_weg(self, r):
+        with self.a.z.sperre():
+            self.a.z.set("regeln", [x for x in self.a.z.regeln() if x.get("id") != r.get("id")])
+        self.auffrischen()
+
+    def _muster(self):
+        self._einst(muster=self.muster.text().strip() or ab.MUSTER)
+
+    def _basis(self):
+        self._einst(ziel_basis=self.basis.text().strip())
+
+    def _basis_waehlen(self):
+        p = QFileDialog.getExistingDirectory(self, "Ablageordner", self.basis.text() or str(Path.home()))
+        if p:
+            self.basis.setText(p); self._basis()
+
+    def _einst(self, **w):
+        with self.a.z.sperre():
+            e = self.a.z.get("einstellung", {}); e.update(w); self.a.z.set("einstellung", e)
+
+    # ---------- Auffrischen ----------
+    def auffrischen(self):
+        self._eingaenge_zeigen(); self._vorschlaege_zeigen(); self._verlauf_zeigen(); self._regeln_zeigen()
+        self._stand = self._kennung()
+
+    def _kennung(self):
+        try:
+            return (self.a.z.o / "vorschlaege.json").stat().st_mtime, (self.a.z.o / "verlauf.json").stat().st_mtime
+        except OSError:
+            return None
+
+    def auffrischen_wenn_geaendert(self):
+        if self._kennung() != self._stand and self.edit is None:
+            self.auffrischen()
+
+    def showEvent(self, e):
+        self.auffrischen(); self.uhr.start(3000); super().showEvent(e)
+
+    def hideEvent(self, e):
+        self.uhr.stop(); super().hideEvent(e)

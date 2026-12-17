@@ -1,0 +1,80 @@
+name: Mac-App bauen
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-latest        # Apple Silicon (M1–M4)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Abhängigkeiten
+        run: pip install -r requirements.txt pytest
+      - name: Prüfungen (reine Logik, Browser-Zugang, Fenster ohne Bildschirm)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q tests
+      - name: Mac-Teile laden (ScreenCaptureKit, Vision, AppKit, Continuity Camera)
+        run: |
+          python - <<'PY'
+          import ScreenCaptureKit, CoreMedia, dispatch, AppKit, Vision, Quartz
+          import objc
+          assert objc.protocolNamed("SCStreamOutput")
+          from AppKit import NSMenuItem, NSPasteboardTypePDF
+          from protokoll_ki import macos, seite
+          assert macos.IST_MAC
+          import io
+          from PIL import Image, ImageDraw
+          b = Image.new("RGB", (600, 120), "white"); ImageDraw.Draw(b).text((10, 40), "Rechnung R-2026-1234", fill="black")
+          puf = io.BytesIO(); b.save(puf, "PNG")
+          print("Vision-Texterkennung:", repr(seite.texterkennung(puf.getvalue())))
+          print("ok: Mac-Bibliotheken da")
+          PY
+      - name: App bauen
+        run: |
+          pyinstaller --noconfirm --windowed --name "Protokoll KI" --osx-bundle-identifier de.bsb.protokoll-ki \
+            --collect-all pypdfium2 --collect-data docx --collect-data reportlab --collect-submodules watchdog \
+            --hidden-import PySide6.QtSvg --hidden-import PySide6.QtMultimedia \
+            --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --hidden-import AppKit \
+            --hidden-import ScreenCaptureKit --hidden-import CoreMedia --hidden-import dispatch \
+            --collect-submodules num2words \
+            --add-data "protokoll_ki/web:protokoll_ki/web" start.py
+          # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)
+          P="dist/Protokoll KI.app/Contents/Info.plist"
+          plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
+          plutil -insert NSAppleEventsUsageDescription -string "Protokoll KI öffnet fertige Mails mit Anhang in Apple Mail bzw. Outlook – gesendet wird nur, wenn Sie dort auf Senden drücken." "$P"
+          plutil -replace LSMinimumSystemVersion -string "13.0" "$P" || plutil -insert LSMinimumSystemVersion -string "13.0" "$P"
+          find "dist/Protokoll KI.app" -name "opencv-4.9.0.js" | grep -q .
+          codesign --force --deep --sign - "dist/Protokoll KI.app"
+          VERSION=$(python -c "import protokoll_ki; print(protokoll_ki.__version__)")
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+      - name: Start-Prüfung der gebauten App
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki
+          PROTOKOLL_KI_HEIM: ${{ runner.temp }}/heim
+        run: |
+          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --pruefen | tee start.log
+          grep -q "Start-Prüfung: ok" start.log
+      - name: Pakete (ZIP und DMG)
+        run: |
+          ditto -c -k --keepParent "dist/Protokoll KI.app" "Protokoll-KI-macOS-${VERSION}.zip"
+          mkdir dmg && cp -R "dist/Protokoll KI.app" dmg/ && ln -s /Applications dmg/Programme
+          hdiutil create -volname "Protokoll KI" -srcfolder dmg -ov -format UDZO "Protokoll-KI-macOS-${VERSION}.dmg"
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Protokoll-KI-macOS-*.zip
+            Protokoll-KI-macOS-*.dmg
+          body: |
+            Protokoll KI ${{ env.VERSION }} für Mac (Apple Silicon M1–M4, macOS 13 oder neuer).
+            DMG öffnen und „Protokoll KI“ in „Programme“ ziehen (oder ZIP entpacken). Die App ist nicht bei Apple signiert:
+            beim ersten Öffnen **Rechtsklick → Öffnen** (bzw. Systemeinstellungen → Datenschutz & Sicherheit → „Trotzdem öffnen“).
+            Danach unter Einstellungen → Allgemein → „Modelle auf diesem Mac“ das Antwortmodell und Whisper laden.

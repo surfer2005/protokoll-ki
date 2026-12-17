@@ -1,0 +1,291 @@
+"""Das Fenster der App „Protokoll KI“: Seitenleiste Chat · Protokolle · Ablage · Scannen · Neues Protokoll · Vorlagen · Namen,
+darunter die Gespräche, ganz unten Einstellungen (Klick-Dummy „Protokoll KI“, 17.12.). Keine Verbindung zu KAI.
+
+Start mit „--dienst“ → Hintergrunddienst der Ablage (dienst.py, ohne Fenster)."""
+import json
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMessageBox, QSystemTrayIcon, QVBoxLayout, QWidget
+
+from . import __version__, autostart, netzwache
+from .ablage_dienst import Ablage, Beobachter
+from .aussehen import anwenden as aussehen_anwenden
+from .chatfenster import ChatFenster
+from .einstellungen import MODELLE, ORDNER, VORGABE_MODELL, laden, speichern
+from .engine import PID_DATEI, PORT, Engine
+from .heimnetz import HeimnetzDienst
+from .lader import Lader
+from .modellliste import ModellListe
+from .ui_gemeinsam import Hauptbereich, seite
+from .werkbank import Werkbank
+
+NAV = {"de": {"chat": "Chat", "liste": "Protokolle", "ablage": "Ablage", "scan": "Scannen", "neu": "Neues Protokoll", "vorlagen": "Vorlagen",
+              "namen": "Namen", "einstellungen": "Einstellungen"},
+       "en": {"chat": "Chat", "liste": "Minutes", "ablage": "Filing", "scan": "Scan", "neu": "New minutes", "vorlagen": "Templates",
+              "namen": "Names", "einstellungen": "Settings"}}
+SYMBOL = {"chat": "chat", "liste": "protokoll", "ablage": "ablage", "scan": "scannen", "neu": "neu", "vorlagen": "vorlage", "namen": "namen",
+          "einstellungen": "einstellungen"}
+
+
+class Bote(QObject):
+    meldung = Signal(str)
+
+
+class Fenster(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Protokoll KI")
+        self.resize(1240, 820)
+        self.cfg = laden()
+        self.bote = Bote(); self.bote.meldung.connect(self.melden)
+        netzwache.einrichten([])
+        from .macos import ram_gb
+        self.ram = ram_gb()
+        self._engine = None
+        self._engine_sperre = threading.RLock()
+        self._sprecher_sperre = threading.Lock()
+        self.lader = Lader()
+        try:
+            from .abschrift import reste_aufraeumen
+            reste_aufraeumen(ORDNER / "aufnahmen")
+        except OSError:
+            pass
+        self.werkbank = Werkbank(ORDNER, lambda: self.cfg, self.engine_gestartet, ocr_kaesten=self._ocr_kaesten, melden=self.bote.meldung.emit)
+        self.ablage = Ablage(ORDNER / "ablage", modell_holen=self.engine_gestartet, ocr=self._ocr, melden=self.bote.meldung.emit,
+                             wer=self.cfg.get("verfasser", ""))
+        self.beobachter = Beobachter(self.ablage)
+        self.zugang = HeimnetzDienst(self.cfg, engine_holen=self.engine_holen, sprecher_holen=self.sprecher_holen,
+                                     hoerer_holen=self.hoerer_holen, ram_gb=self.ram, melden=self.bote.meldung.emit, werkbank=self.werkbank)
+        self._bauen()
+        self.zugang.anwenden()
+        self.stand_unten()
+        self._beobachten_wenn_noetig()
+        self.leiste = None
+        self._menueleiste()
+        w = QFileSystemWatcher([str(ORDNER)]); w.directoryChanged.connect(lambda _p: self._oeffnen_wunsch()); self._w = w
+        autostart.nachziehen()
+        if autostart.dienst_an():
+            try:
+                autostart.dienst_setzen(True)          # Pfad der App nachziehen (verschoben/neue Fassung)
+            except OSError:
+                pass
+
+    # ---------- Modelle ----------
+    def engine_holen(self):
+        with self._engine_sperre:
+            key = self.cfg.get("modell") or VORGABE_MODELL
+            if key not in MODELLE:
+                key = VORGABE_MODELL
+            if self._engine is None or self._engine.modell_key != key:
+                if self._engine:
+                    self._engine.stoppen()
+                self._engine = Engine(key, melden=self.bote.meldung.emit, port=PORT, pid_datei=PID_DATEI)
+            return self._engine
+
+    def engine_gestartet(self):
+        e = self.engine_holen()
+        if not e.bereit():
+            from . import modelle
+            if not modelle.auf_dem_mac(f"llm:{e.modell_key}"):
+                raise RuntimeError(f"{e.modell_name} liegt noch nicht auf diesem Mac — unter Einstellungen → Allgemein → Modelle laden.")
+            e.starten()
+        return e
+
+    def hoerer_holen(self):
+        if not getattr(self, "_hoerer", None):
+            from .hoerer import Hoerer
+            self._hoerer = Hoerer()
+        return self._hoerer
+
+    def sprecher_holen(self):
+        with self._sprecher_sperre:
+            if not getattr(self, "_sprecher", None):
+                from .sprecher_wahl import SprecherWahl
+                self._sprecher = SprecherWahl(self.cfg, self.hoerer_holen, ram_gb=self.ram, melden=self.bote.meldung.emit)
+            return self._sprecher
+
+    @staticmethod
+    def _ocr(png: bytes) -> str:
+        from .seite import texterkennung
+        return texterkennung(png)
+
+    @staticmethod
+    def _ocr_kaesten(roh: bytes):
+        from .seite import texterkennung_kaesten
+        return texterkennung_kaesten(roh)
+
+    def aufnahme_bauen(self):
+        from .aufnahme import Aufnahme, qt_mikrofon
+        from . import macos
+        return Aufnahme(ORDNER / "aufnahmen", qt_mikrofon(self), macos.systemton_starten if macos.IST_MAC else None)
+
+    def benutzt_von(self, mid: str) -> list[str]:
+        wer = []
+        if mid == f"llm:{self.cfg.get('modell') or VORGABE_MODELL}":
+            wer += ["Chat", "Protokolle", "Ablage"]
+        if mid == "whisper":
+            wer.append("Abschrift")
+        if mid.startswith("qwen-"):
+            wer.append("Vorlesen")
+        return wer
+
+    # ---------- Aufbau ----------
+    def _bauen(self):
+        sp = self.cfg.get("sprache") or "de"
+        n = NAV.get(sp, NAV["de"])
+        self.haupt = Hauptbereich("")
+        self.chat = ChatFenster(self.engine_holen, self.hoerer_holen, self.sprecher_holen, self.cfg, speichern,
+                                werkbank=self.werkbank, ablage_holen=lambda: self.ablage, aufnahme_bauen=self.aufnahme_bauen)
+        from .seite_ablage import AblageSeite
+        from .seite_einstellungen import EinstellungenSeite
+        from .seite_kleine import NamenSeite, ScanSeite, VorlagenSeite
+        from .seite_protokolle import NeuesProtokoll, ProtokollListe
+        self.liste = ProtokollListe(self.werkbank, lambda: self.cfg)
+        self.neu = NeuesProtokoll(self.werkbank, lambda: self.cfg, speichern, self.engine_holen, self.hoerer_holen, self.aufnahme_bauen)
+        self.ablage_seite = AblageSeite(self.ablage, self.cfg.get("verfasser", ""))
+        self.scan = ScanSeite(self.werkbank, self.zugang)
+        self.vorlagen = VorlagenSeite(self.werkbank)
+        self.namen = NamenSeite(self.werkbank)
+        self.modellliste = ModellListe(self.lader, self.benutzt_von, self.ram)
+        self.einst = EinstellungenSeite(self.cfg, speichern, self.zugang, self.modellliste, self.chat.einstellungen_neu)
+        self.seiten = {}
+        for key, w, unten in (("chat", seite("", "", self.chat, rollen=False, breite=1100), False),
+                              ("liste", seite(n["liste"], "", self.liste, rollen=False, breite=1100), False),
+                              ("ablage", seite(n["ablage"], "", self.ablage_seite, breite=1000), False),
+                              ("scan", seite(n["scan"], "", self.scan, breite=1000), False),
+                              ("neu", seite(n["neu"], "", self.neu, rollen=False, breite=1300), False),
+                              ("vorlagen", seite(n["vorlagen"], "", self.vorlagen, rollen=False), False),
+                              ("namen", seite(n["namen"], "", self.namen, rollen=False), False),
+                              ("einstellungen", seite(n["einstellungen"], "", self.einst, rollen=False, breite=1000), True)):
+            self.seiten[key] = self.haupt.addTab(w, n[key], SYMBOL[key], unten=unten)
+        self.haupt.zusatz(self.chat.liste)
+        self.haupt.modus_gewaehlt.connect(self.aussehen)
+        self.unten = QLabel(""); self.unten.setObjectName("marke_klein")
+        self.setCentralWidget(self.haupt)
+        # Verbindungen der Seiten
+        self.chat.entwurf_oeffnen.connect(lambda pid: (self.neu.oeffnen(pid), self.zeigen("neu")))
+        self.chat.versand_oeffnen.connect(lambda pid, weg: (self.neu.oeffnen(pid, weg), self.zeigen("neu")))
+        self.liste.oeffnen.connect(lambda pid: (self.neu.oeffnen(pid), self.zeigen("neu")))
+        self.liste.neu.connect(lambda: (self.neu.neu(), self.zeigen("neu")))
+        self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
+        self.ablage_seite.zum_scannen.connect(lambda: self.zeigen("scan"))
+        self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
+        self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(2)))
+        self.einst.aussehen_gewaehlt.connect(self.aussehen)
+        self.einst.sprache_gewaehlt.connect(self.sprache)
+        self.einst.zugang_geaendert.connect(self._zugang_neu)
+        self.einst.dienst_geaendert.connect(lambda _an: (self._beobachten_wenn_noetig(), self._menueleiste()))
+        self.einst.modell_geaendert.connect(lambda: self.engine_holen())
+        self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
+        self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
+
+    def zeigen(self, key: str):
+        self.haupt.setCurrentIndex(self.seiten[key])
+
+    def melden(self, text: str):
+        self.statusBar().showMessage(text, 8000)
+
+    def aussehen(self, modus: str, speichern_=True):
+        name = aussehen_anwenden(QApplication.instance(), modus)
+        self.haupt.symbole_auffrischen(modus)
+        self.chat.aussehen_auffrischen()
+        if speichern_:
+            self.cfg["aussehen"] = modus; speichern(self.cfg)
+        return name
+
+    def sprache(self, sp: str):
+        n = NAV.get(sp, NAV["de"])
+        for key, i in self.seiten.items():
+            liste, zeile, _s = self.haupt._seiten[i]
+            liste.item(zeile).setText(n[key])
+        self.melden("Sprache umgestellt (Menü sofort; die übrigen Texte sind in dieser Fassung noch Deutsch).")
+
+    def _zugang_neu(self):
+        self.zugang.anwenden()
+        self.einst.browser_zeichnen(); self.stand_unten()
+
+    def stand_unten(self):
+        an = self.zugang.laeuft()
+        self.haupt.stand_setzen(f"Version {__version__} · Browser-Zugang {'an' if an else 'aus'}", "#2e7d5b" if an else "#8a8f8c")
+
+    # ---------- Ablage ----------
+    def _beobachten_wenn_noetig(self):
+        """Ist der Hintergrunddienst an, beobachtet ER die Eingänge; sonst das Fenster, solange es offen ist."""
+        self.beobachter.stoppen()
+        if not autostart.dienst_an():
+            self.beobachter.starten()
+
+    def _menueleiste(self):
+        """Symbol in der Menüleiste: nur, solange der Dienst aus ist (sonst zeigt der Dienst seines)."""
+        from .dienst import Menueleiste
+        if self.leiste:
+            self.leiste.tray.hide(); self.leiste = None
+        if autostart.dienst_an() or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+
+        def aktion(akt):
+            if akt == "einschalten":
+                autostart.dienst_setzen(True); self.einst.dienst_sch.setChecked(True); self._beobachten_wenn_noetig(); self._menueleiste(); return
+            self.showNormal(); self.raise_(); self.activateWindow()
+            self.zeigen({"chat": "chat", "einst": "einstellungen"}.get(akt, akt))
+        self.leiste = Menueleiste(self.ablage, autostart.dienst_an, aktion, self)
+
+    def _oeffnen_wunsch(self):
+        f = ORDNER / "oeffnen.json"
+        try:
+            d = json.loads(f.read_text("utf-8"))
+        except (OSError, ValueError):
+            return
+        if time.time() - float(d.get("zeit") or 0) > 30:
+            return
+        f.unlink(missing_ok=True)
+        if d.get("seite") in self.seiten:
+            self.showNormal(); self.raise_(); self.activateWindow(); self.zeigen(d["seite"])
+
+    def closeEvent(self, e):
+        """Fenster zu: mit Browser-Zugang läuft die App im Hintergrund weiter (sonst kämen Kollegen nicht mehr hinein), sonst Ende."""
+        if self.zugang.laeuft():
+            e.ignore(); self.hide()
+            if self.leiste:
+                self.leiste.tray.showMessage("Protokoll KI", "Läuft weiter für den Browser-Zugang (Symbol oben in der Menüleiste).",
+                                             QSystemTrayIcon.Information, 3000)
+            return
+        self.beenden()
+        e.accept()
+
+    def beenden(self):
+        self.beobachter.stoppen()
+        self.zugang.stoppen()
+        for x in (self._engine, getattr(self, "_hoerer", None), getattr(self, "_sprecher", None)):
+            try:
+                if x:
+                    x.stoppen()
+            except Exception:  # noqa: BLE001
+                pass
+        QApplication.instance().quit()
+
+
+def main():
+    if "--dienst" in sys.argv:
+        from .dienst import main_dienst
+        main_dienst()
+        return
+    if "--pruefen" in sys.argv:                    # Start-Prüfung im Build: Fenster aufbauen, sofort beenden
+        app = QApplication(sys.argv[:1])
+        f = Fenster(); f.show()
+        QTimer.singleShot(1500, lambda: (f.beenden()))
+        app.exec()
+        print("Start-Prüfung: ok")
+        return
+    app = QApplication(sys.argv)
+    app.setApplicationName("Protokoll KI")
+    app.setQuitOnLastWindowClosed(False)
+    f = Fenster(); f.show()
+    if "--seite" in sys.argv:
+        i = sys.argv.index("--seite")
+        if i + 1 < len(sys.argv) and sys.argv[i + 1] in f.seiten:
+            f.zeigen(sys.argv[i + 1])
+    app.exec()

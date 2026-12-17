@@ -1,0 +1,162 @@
+"""Das Fenster (ohne Bildschirm): Seiten wie im Klick-Dummy, Chat-Absichten, Entwurf → Lücken → Freigabe → Dateien, Versand-Panel,
+Ablage-Seite, Einstellungs-Reiter. Das Modell ist eine Attrappe (auf dem Mac rechnet llama.cpp)."""
+import json
+
+import pytest
+
+ANTWORT = json.dumps({"titel": "Einsatzplanung – Abstimmung Dienstplanung", "abschnitte": {
+    "themen": [{"Thema": "Dienstplanung", "Inhalt / Ergebnis": "Abbildung im gleichen Aufbau.", "Verantwortlich": "Uwe Zeller"}],
+    "aufgaben": [{"Aufgabe": "Bedeutung der Kürzel liefern", "Verantwortlich": "Uwe Zeller", "Bis wann": "? – bitte ergänzen"}],
+    "termin": "26.01.2027, 08:00 Uhr"}})
+
+
+class Modell:
+    modell_name = "Qwen3.5 9B"
+    modell_key = "qwen35-9b"
+
+    def bereit(self):
+        return True
+
+    def starten(self, **k):
+        pass
+
+    def chat(self, n, max_tokens=1500, temperatur=0.3, beim_schreiben=lambda t: True, zaehler=None):
+        return ANTWORT, 1, 1
+
+    def stoppen(self):
+        pass
+
+
+@pytest.fixture()
+def fenster(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from protokoll_ki import app as appmod, einstellungen
+    monkeypatch.setattr(einstellungen, "DATEI", tmp_path / "einstellungen.json")
+    monkeypatch.setattr(appmod.Fenster, "engine_holen", lambda self: Modell())
+    monkeypatch.setattr(appmod.Fenster, "engine_gestartet", lambda self: Modell())
+    f = appmod.Fenster(); f.show(); app.processEvents()
+    f.cfg.update(verfasser="Paula Probe", speichern={"ort": "lokal", "pfad": str(tmp_path / "Protokolle"), "pdf": True, "docx": True},
+                 versand_auto=False)
+    yield f, app
+    f.beenden()
+
+
+def warten(app, bed, s=5.0):
+    import time
+    ende = time.time() + s
+    while time.time() < ende:
+        app.processEvents()
+        if bed():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_seiten_wie_im_dummy(fenster):
+    f, app = fenster
+    r = f.centralWidget()
+    assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Neues Protokoll", "Vorlagen", "Namen",
+                                                        "Einstellungen"]
+    assert [f.einst.reiter.tabText(i).replace("&&", "&") for i in range(f.einst.reiter.count())] == [
+        "Protokolle", "Chat & Stimme", "Browser-Zugang", "Allgemein"]
+    for k in f.seiten:
+        f.zeigen(k); app.processEvents()
+    f.sprache("en")
+    assert r.tabText(1) == "Minutes" and r.tabText(2) == "Filing"
+
+
+def test_chat_protokoll_mit_rueckfrage_und_entwurf(fenster):
+    f, app = fenster
+    c = f.chat
+    c.eingabe.setPlainText("Protokoll erstellen"); c.senden()
+    assert "brauche ich eine Besprechung" in c.nachrichten[-1]["content"]
+    c._abschrift_fertig("Thema Dienstplanung: Uwe zeigt die Planung auf Papier. Offen sind die Kürzel.", "47:12", "Mikrofon + Ton des Macs", "")
+    c.eingabe.setPlainText("jetzt Protokoll"); c.senden()
+    w = c.nachrichten[-1]["wahl"]
+    assert [x[1] for x in w] == ["Besprechungsprotokoll", "Telefonnotiz", "Begehung / Abnahme"] and w[0][2] is True
+    from PySide6.QtCore import QUrl
+    c.verweis_geklickt(QUrl("vorlage:besprechung"))
+    assert warten(app, lambda: any(m.get("entwurf") for m in c.nachrichten))
+    e = c.nachrichten[-1]
+    assert "nicht verstanden" in e["content"] and "gelb markiert" in e["content"] and e["entwurf"]["vorlage"] == "Besprechungsprotokoll"
+    pid = e["entwurf"]["id"]
+    geoeffnet = []
+    c.entwurf_oeffnen.connect(geoeffnet.append)
+    c.verweis_geklickt(QUrl("entwurf:" + pid))
+    assert geoeffnet == [pid] and f.neu.p["id"] == pid
+    assert not f.neu.frei.isEnabled()                                         # Lücke → Freigabe gesperrt
+    c.eingabe.setPlainText("schick das Protokoll per WhatsApp"); c.senden()
+    assert "noch nicht freigegeben" in c.nachrichten[-1]["content"]
+
+
+def test_freigabe_dateien_und_versand(fenster, tmp_path, monkeypatch):
+    f, app = fenster
+    wb = f.werkbank
+    p = wb.entwurf("besprechung", "Notizen", datum="2027-01-12", teilnehmer=["Brenner, Frank", "Probe, Paula"])
+    wb.namen.setzen({"name": "Brenner, Frank", "email": "f.brenner@beispiel.de", "handy": "+49 170 1111111"})
+    f.neu.oeffnen(p["id"]); app.processEvents()
+    l = wb.luecken(wb.protokolle.laden(p["id"]))
+    for x in l:
+        wb.setzen(p["id"], x["abschnitt"], x["zeile"], x["feld"], "19.01.2027")
+    f.neu.oeffnen(p["id"]); app.processEvents()
+    assert f.neu.frei.isEnabled()
+    f.neu._freigeben(); app.processEvents()
+    q = wb.protokolle.laden(p["id"])
+    assert q["stand"] == "freigegeben" and q["stempel"].endswith("· Paula Probe")
+    assert all((tmp_path / "Protokolle" / name).exists() for name in ("2027-01-12_Einsatzplanung-Abstimmung-Dienstplanung.pdf",
+                                                                       "2027-01-12_Einsatzplanung-Abstimmung-Dienstplanung.docx"))
+    gesendet = []
+    from protokoll_ki import macos
+    monkeypatch.setattr(macos, "mail_oeffnen", lambda an, b, t, anh, prog="auto": gesendet.append((an, b, anh)) or "Apple Mail")
+    f.neu.versand.oeffnen(q)
+    assert f.neu.versand.gewaehlt() == ["Brenner, Frank"] and f.neu.versand.text.toPlainText().startswith("Sehr geehrte Damen und Herren,")
+    f.neu.versand._oeffnen(); app.processEvents()
+    assert gesendet[0][0] == [("Brenner, Frank", "f.brenner@beispiel.de")] and len(gesendet[0][2]) == 2
+    assert "Apple Mail" in f.neu.versand.meldung.text()
+    assert wb.protokolle.laden(p["id"])["versand"][0]["text"].endswith("E-Mail an Frank Brenner")
+
+
+def test_ablage_seite_und_chatfragen(fenster, tmp_path):
+    f, app = fenster
+    e = tmp_path / "eingang"; e.mkdir()
+    from protokoll_ki.ablage_dienst import neuer_eingang
+    f.ablage.z.set("eingaenge", [neuer_eingang("Scanner-Eingang", str(e))])
+    f.ablage.z.set("einstellung", {"ziel_basis": str(tmp_path / "ablage-ziel")})
+    (e / "Rechnung.pdf").write_bytes(b"%PDF-1.4")
+    f.ablage.z.set("vorschlaege", [{"id": "a1", "datei": str(e / "Rechnung.pdf"), "ein": "Scanner-Eingang", "ein_id": "x",
+                                     "name": "2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf", "ziel": "Rechnungen/2026",
+                                     "wie": "KI", "sicher": 92, "erkennung": {"art": "Rechnung", "absender": "Bootswerft Seeblick GmbH"}}])
+    f.zeigen("ablage"); app.processEvents()
+    assert f.ablage_seite.reiter.tabText(0) == "Vorschläge (1)"
+    f.ablage_seite._ablegen(f.ablage.z.vorschlaege()[0], None)
+    assert (tmp_path / "ablage-ziel" / "Rechnungen/2026/2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf").exists()
+    f.chat.eingabe.setPlainText("Wo liegt die Rechnung von Bootswerft Seeblick?"); f.chat.senden()
+    assert "Rechnungen/2026/2026-12-10_Bootswerft-Seeblick" in f.chat.nachrichten[-1]["content"]
+    f.chat.eingabe.setPlainText("Was ist heute reingekommen?"); f.chat.senden()
+    assert f.chat.nachrichten[-1]["content"].startswith("Heute im Eingang: 0 Dateien warten")
+
+
+def test_menue_der_menueleiste():
+    from protokoll_ki.dienst import menue_eintraege
+    m = menue_eintraege({"eingaenge": 2, "vorschlaege": 4, "zuletzt": "x.pdf", "pausiert_bis": 0}, True)
+    texte = [t for _a, t in m]
+    assert "Läuft · beobachtet 2 Eingangsordner" in texte and "4 Vorschläge warten" in texte and "Pausieren für 1 Stunde" in texte
+    aus = [t for _a, t in menue_eintraege({}, False)]
+    assert "Im Hintergrund laufen lassen" in aus and "Protokoll KI öffnen" in aus
+    p = [t for _a, t in menue_eintraege({"pausiert_bis": 4_000_000_000}, True, jetzt=1_000)]
+    assert any(t.startswith("Pausiert bis") for t in p) and "Fortsetzen" in p
+
+
+def test_hintergrunddienst_launchagent(tmp_path):
+    import plistlib
+    from pathlib import Path
+    from protokoll_ki import autostart
+    aufrufe = []
+    app = Path("/Applications/Protokoll KI.app")
+    autostart.dienst_setzen(True, heim=tmp_path, app=app, starten=lambda an, d: aufrufe.append(an))
+    d = plistlib.loads(autostart.dienst_plist_pfad(tmp_path).read_bytes())
+    assert d["ProgramArguments"] == ["/Applications/Protokoll KI.app/Contents/MacOS/Protokoll KI", "--dienst"] and d["RunAtLoad"]
+    assert autostart.dienst_an(tmp_path) and not autostart.ist_an(tmp_path)          # getrennt vom Fenster-Autostart
+    autostart.dienst_setzen(False, heim=tmp_path, starten=lambda an, d: aufrufe.append(an))
+    assert not autostart.dienst_an(tmp_path) and aufrufe == [True, False]

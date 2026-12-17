@@ -1,0 +1,160 @@
+"""Die Werkbank: EINE Stelle für alles, was mit Protokollen passiert — für das App-Fenster UND den Browser-Zugang.
+Entwurf schreiben (Modell), Lücken füllen, Freigeben (Stempel, PDF/Word in den Speicherort), Versand vorbereiten, Handy-Scans
+ablegen. Kein Qt hier; das Modell kommt über `engine_holen()` (startet es bei Bedarf)."""
+import secrets
+from datetime import date, datetime
+from pathlib import Path
+
+from . import ausgabe, entwurf, versand
+from .ablage_dienst import Zustand, neuer_eingang, pfad_aufloesen
+from .namensliste import Namensliste
+from .protokolle import Protokolle, datum_de, namen_vorne
+from .vorlagen import LUECKE, Vorlagen, luecken
+
+HANDY_EINGANG = "Handy-Scans"
+
+
+def brief_aus(cfg: dict) -> dict:
+    b = dict(ausgabe.VORGABE_BRIEF)
+    b.update({k: v for k, v in (cfg.get("brief") or {}).items() if k in b})
+    return b
+
+
+def speicher_aus(cfg: dict) -> dict:
+    s = {"ort": "lokal", "pfad": ausgabe.ORTE["lokal"][1], "pdf": True, "docx": True}
+    s.update(cfg.get("speichern") or {})
+    return s
+
+
+class Werkbank:
+    def __init__(self, ordner: Path, cfg_holen=lambda: {}, engine_holen=None, ocr_kaesten=None, melden=lambda t: None):
+        self.ordner = Path(ordner)
+        self.cfg_holen = cfg_holen
+        self.engine_holen = engine_holen
+        self.ocr_kaesten = ocr_kaesten
+        self.melden = melden
+        self.vorlagen = Vorlagen(self.ordner / "vorlagen")
+        self.protokolle = Protokolle(self.ordner / "protokolle")
+        self.namen = Namensliste(self.ordner / "namen.json")
+
+    # ---------- Angaben ----------
+    def verfasser(self) -> str:
+        return (self.cfg_holen().get("verfasser") or "").strip()
+
+    def sprache(self) -> str:
+        return self.cfg_holen().get("sprache") or "de"
+
+    # ---------- Entwurf ----------
+    def entwurf(self, vorlage_id: str, text: str, titel: str = "", datum: str = "", teilnehmer=None, art_ort: str = "",
+                besitzer: str = "", verfasser: str | None = None, beim_schreiben=lambda t: True) -> dict:
+        """Abschrift/Notizen → Entwurf nach der Vorlage (Modell auf diesem Mac). Wirft, wenn kein Modell da ist."""
+        v = self.vorlagen.holen(vorlage_id)
+        datum = datum or date.today().isoformat()
+        wer = self.verfasser() if verfasser is None else verfasser
+        teilnehmer = list(teilnehmer or [])
+        rahmen = {"datum": datum, "datum_text": datum_de(datum), "art_ort": art_ort, "teilnehmer": [namen_vorne(n) for n in teilnehmer],
+                  "verfasser": wer, "titel": titel}
+        if self.engine_holen is None:
+            raise RuntimeError("Kein Modell verfügbar.")
+        eng = self.engine_holen()
+        antwort, _e, _a = eng.chat([{"role": "system", "content": entwurf.anweisung(v, rahmen, self.sprache())},
+                                    {"role": "user", "content": entwurf.nachricht(text)}], max_tokens=3500, temperatur=0.1,
+                                   beim_schreiben=beim_schreiben)
+        b = entwurf.blatt_aus_antwort(antwort, v, rahmen)
+        return self.protokolle.neu(v, titel or (b["titel"] if not b["titel"].startswith("?") else v["name"]), datum, b, besitzer,
+                                   teilnehmer, art_ort, text)
+
+    def luecken(self, p: dict) -> list[dict]:
+        return luecken(p["blatt"], self.vorlagen.holen(p["vorlage"]))
+
+    def setzen(self, pid: str, abschnitt: str, zeile, feld, wert: str) -> dict:
+        """Einen Wert im Blatt setzen (Lücke füllen oder Text ändern) — nur im Entwurf (sonst GesperrtFehler)."""
+        p = self.protokolle.laden(pid)
+        b = p["blatt"]
+        if abschnitt == "":
+            return self.protokolle.aendern(pid, titel=wert)
+        w = b["abschnitte"].get(abschnitt)
+        if isinstance(w, dict):
+            w[feld] = wert
+        elif isinstance(w, list):
+            if isinstance(zeile, int) and 0 <= zeile < len(w):
+                if feld is None:
+                    w[zeile] = wert
+                else:
+                    w[zeile][feld] = wert
+        else:
+            b["abschnitte"][abschnitt] = wert
+        return self.protokolle.aendern(pid, blatt=b)
+
+    # ---------- Freigeben ----------
+    def freigeben(self, pid: str, wer: str | None = None) -> dict:
+        """Stempel setzen (nur ohne Lücken) und PDF/Word in den Speicherort legen."""
+        p = self.protokolle.laden(pid)
+        v = self.vorlagen.holen(p["vorlage"])
+        p = self.protokolle.freigeben(pid, v, wer or self.verfasser() or "?")
+        return self.dateien_erzeugen(p)
+
+    def dateien_erzeugen(self, p: dict) -> dict:
+        cfg = self.cfg_holen()
+        s = speicher_aus(cfg)
+        v = self.vorlagen.holen(p["vorlage"])
+        ordner = ausgabe.ziel_ordner(s["pfad"])
+        d = ausgabe.speichern(p, v, brief_aus(cfg), ordner, bool(s.get("pdf", True)), bool(s.get("docx", True)))
+        return self.protokolle.dateien_merken(p["id"], d)
+
+    def html(self, p: dict) -> str:
+        return ausgabe.html_vorschau(p, self.vorlagen.holen(p["vorlage"]), brief_aus(self.cfg_holen()))
+
+    # ---------- Versand ----------
+    def versand_vorschlag(self, p: dict, weg: str = "mail", ton: str = "foermlich") -> dict:
+        cfg = self.cfg_holen()
+        v = self.vorlagen.holen(p["vorlage"])
+        ich = cfg.get("verfasser_namensliste") or ""
+        an = versand.empfaenger_vorschlag(p, ich)
+        anrede = ""
+        if p["vorlage"] == "telefon" and an:
+            nach = an[0].split(", ")[0] if ", " in an[0] else an[0].split(" ")[-1]
+            anrede = f"Herr {nach}" if cfg.get("anrede_gp") != "frau" else f"Frau {nach}"
+        return {"an": an, "betreff": versand.betreff(p),
+                "text": versand.textvorschlag(p, v, ton, self.verfasser(), brief_aus(cfg).get("firma", ""), anrede if ton == "foermlich" else ""),
+                "anhaenge": [x for k, x in (p.get("dateien") or {}).items() if k in (("pdf", "docx") if weg == "mail" else ("pdf",))]}
+
+    # ---------- Handy-Scans ----------
+    def handy_eingang(self) -> dict:
+        """Eingang „Handy-Scans“ (wird beim ersten Scan angelegt: Ordner im App-Ordner, Testbetrieb, Kopie)."""
+        z = Zustand(self.ordner / "ablage")
+        with z.sperre():
+            ein = z.eingaenge()
+            e = next((x for x in ein if x.get("handy")), None)
+            if e is None:
+                pfad = self.ordner / "handy-scans"
+                e = {**neuer_eingang(HANDY_EINGANG, str(pfad), "lokal"), "handy": True}
+                ein.append(e)
+                z.set("eingaenge", ein)
+            pfad_aufloesen(e["pfad"]).mkdir(parents=True, exist_ok=True)
+            return e
+
+    def scan_ablegen(self, bilder: list[bytes], wer: str = "", ziel_eingang: str | None = None) -> Path:
+        """Mehrere Seiten → EIN PDF im Eingang „Handy-Scans“ (oder einem gewählten Eingang). Von dort wie jede andere Datei."""
+        from .seite import scan_pdf
+        if not bilder:
+            raise ValueError("Keine Seite.")
+        e = None
+        if ziel_eingang:
+            e = next((x for x in Zustand(self.ordner / "ablage").eingaenge() if x["id"] == ziel_eingang), None)
+        e = e or self.handy_eingang()
+        ordner = pfad_aufloesen(e["pfad"]); ordner.mkdir(parents=True, exist_ok=True)
+        jetzt = datetime.now()
+        name = f"Handy-Scan {jetzt:%Y-%m-%d %H-%M} ({len(bilder)} {'Seite' if len(bilder) == 1 else 'Seiten'})"
+        if wer:
+            name += f" {wer}"
+        ziel = ordner / f"{name}.pdf"
+        if ziel.exists():
+            ziel = ordner / f"{name} {secrets.token_hex(2)}.pdf"
+        tmp = ordner / f".{secrets.token_hex(4)}.pdf.part"          # erst fertig schreiben, dann sichtbar machen
+        scan_pdf(bilder, tmp, self.ocr_kaesten)
+        tmp.replace(ziel)
+        return ziel
+
+
+__all__ = ["Werkbank", "LUECKE", "brief_aus", "speicher_aus"]
