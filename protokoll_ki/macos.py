@@ -255,3 +255,22 @@ def ram_gb() -> int | None:
 
 def programm_da(name: str) -> bool:
     return shutil.which(name) is not None
+
+
+def cloud_laden(pfad: Path) -> bool:
+    """Datei, die nur in der Cloud liegt, auf den Mac holen (wie Hazel; Peter 17.12.). iCloud legt dafür „.Name.pdf.icloud“ an — die echte
+    Datei kommt nach dem Laden, das meldet der Eingang wie jede neue Datei. Neuere macOS-Fassungen und OneDrive (File Provider) holen
+    eine Datei beim Lesen von selbst; dort ist nichts zu tun. → True, wenn das Laden angestoßen wurde."""
+    if not IST_MAC:
+        return False
+    try:
+        from Foundation import NSFileManager, NSURL
+        ok, _err = NSFileManager.defaultManager().startDownloadingUbiquitousItemAtURL_error_(NSURL.fileURLWithPath_(str(pfad)), None)
+        if ok:
+            return True
+    except Exception:  # noqa: BLE001 — Rückfall: Werkzeug von macOS
+        pass
+    try:
+        return subprocess.run(["/usr/bin/brctl", "download", str(pfad)], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False

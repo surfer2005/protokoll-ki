@@ -140,6 +140,8 @@ def main_dienst() -> None:
         return e
 
     a = Ablage(ORDNER / "ablage", modell_holen=modell, ocr=texterkennung, wer=cfg.get("verfasser", ""))
+    from .macos import cloud_laden
+    a.cloud_holen = cloud_laden
     beob = Beobachter(a)
     beob.starten()
 

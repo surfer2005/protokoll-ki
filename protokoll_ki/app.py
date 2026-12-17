@@ -56,6 +56,8 @@ class Fenster(QMainWindow):
         self.werkbank = Werkbank(ORDNER, lambda: self.cfg, self.engine_gestartet, ocr_kaesten=self._ocr_kaesten, melden=self.bote.meldung.emit)
         self.ablage = Ablage(ORDNER / "ablage", modell_holen=self.engine_gestartet, ocr=self._ocr, melden=self.bote.meldung.emit,
                              wer=self.cfg.get("verfasser", ""))
+        from .macos import cloud_laden
+        self.ablage.cloud_holen = cloud_laden       # nur in der Cloud liegende Dateien selbst holen (wie Hazel)
         self.beobachter = Beobachter(self.ablage)
         self.zugang = HeimnetzDienst(self.cfg, engine_holen=self.engine_holen, sprecher_holen=self.sprecher_holen,
                                      hoerer_holen=self.hoerer_holen, ram_gb=self.ram, melden=self.bote.meldung.emit, werkbank=self.werkbank)

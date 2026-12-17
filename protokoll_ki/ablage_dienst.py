@@ -119,6 +119,16 @@ def pfad_aufloesen(p: str) -> Path:
     return Path(os.path.expanduser(p))
 
 
+def cloud_platzhalter(p: Path) -> Path | None:
+    """iCloud-Platzhalter „.Rechnung.pdf.icloud“ → die echte Datei „Rechnung.pdf“ (wenn sie fehlt und ein Dateityp der Ablage ist)."""
+    import re
+    m = re.match(r"^\.(.+)\.icloud$", Path(p).name)
+    if not m:
+        return None
+    echt = Path(p).with_name(m.group(1))
+    return echt if echt.suffix.lower() in ab.DATEITYPEN and not echt.exists() else None
+
+
 def kennzeichen(p: Path) -> str:
     st = p.stat()
     return f"{st.st_size}:{int(st.st_mtime)}"
@@ -134,6 +144,8 @@ class Ablage:
         self.melden = melden
         self.wer = wer or os.environ.get("USER", "")
         self.uhr = uhr
+        self.cloud_holen = None               # (Pfad) → bool; die App setzt macos.cloud_laden ein — ohne: Platzhalter liegen lassen
+        self._angefordert: dict[str, float] = {}
         self.zuletzt_modell = 0.0
         self._warte_nacht: list[tuple[dict, Path]] = []
 
@@ -158,6 +170,22 @@ class Ablage:
         self.stand_schreiben()
 
     # ---------- je Datei ----------
+    def cloud_anstossen(self, p: Path) -> bool:
+        """Platzhalter einer nur in der Cloud liegenden Datei → Laden anstoßen (höchstens alle 10 Minuten je Datei)."""
+        echt = cloud_platzhalter(p)
+        if echt is None or self.cloud_holen is None or self.pausiert():
+            return False
+        if time.time() - self._angefordert.get(str(echt), 0) < 600:
+            return False
+        self._angefordert[str(echt)] = time.time()
+        try:
+            ok = bool(self.cloud_holen(echt))
+        except Exception:  # noqa: BLE001
+            ok = False
+        if ok:
+            self.melden(f"Aus der Cloud geholt: {echt.name} – wird gelesen, sobald es da ist.")
+        return ok
+
     def ist_kandidat(self, p: Path) -> bool:
         n = p.name
         return (p.suffix.lower() in ab.DATEITYPEN and not n.startswith(".") and not n.startswith("~$")
@@ -321,6 +349,8 @@ class Ablage:
             return 0
         n = 0
         for p in sorted(d.iterdir()):
+            if p.is_file() and cloud_platzhalter(p):
+                self.cloud_anstossen(p); continue
             if p.is_file() and self.ist_kandidat(p):
                 if self.verarbeiten(eingang, p):
                     n += 1
@@ -402,6 +432,8 @@ class Beobachter:
             threading.Thread(target=lambda: (obs.stop(), obs.join(5)), daemon=True).start()
 
     def melden_datei(self, eingang: dict, p: Path) -> None:
+        if cloud_platzhalter(p):
+            self.a.cloud_anstossen(p); return
         if not self.a.ist_kandidat(p):
             return
         with self._lock:

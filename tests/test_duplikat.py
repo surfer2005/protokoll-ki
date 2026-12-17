@@ -69,3 +69,20 @@ def test_neu_gescannt_vermutlich_doppelt_und_trotzdem_ablegen(tmp_path):
     assert Path(h["ziel_pfad"]).name.endswith("(2).pdf")
     _pdf_mit_text(e / "c.pdf", TEXT.replace("R-2026-1234", "R-2026-1301"))
     assert not a.verarbeiten(ein, e / "c.pdf").get("doppelt")                         # andere Nummer → kein Duplikat
+
+
+def test_cloud_platzhalter_wird_geholt(tmp_path):
+    """iCloud-Platzhalter „.Rechnung.pdf.icloud“: die App stößt das Laden an (wie Hazel), einmal je 10 Minuten; die echte Datei kommt danach."""
+    from protokoll_ki.ablage_dienst import cloud_platzhalter
+    a, e, ein = _ablage(tmp_path)
+    (e / ".Rechnung.pdf.icloud").write_bytes(b"bplist")
+    (e / ".DS_Store").write_bytes(b"x")
+    assert cloud_platzhalter(e / ".Rechnung.pdf.icloud") == e / "Rechnung.pdf" and cloud_platzhalter(e / ".DS_Store") is None
+    geholt = []
+    a.cloud_holen = lambda p: geholt.append(p) or True
+    assert a.durchsehen(ein) == 0 and geholt == [e / "Rechnung.pdf"]
+    a.durchsehen(ein)
+    assert len(geholt) == 1                                                            # nicht dauernd neu anstoßen
+    _pdf_mit_text(e / "Rechnung.pdf", TEXT)                                            # iCloud hat geladen
+    assert cloud_platzhalter(e / ".Rechnung.pdf.icloud") is None
+    assert a.verarbeiten(ein, e / "Rechnung.pdf")["ziel"]
