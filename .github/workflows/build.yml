@@ -44,13 +44,17 @@ jobs:
             --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --hidden-import AppKit \
             --hidden-import ScreenCaptureKit --hidden-import CoreMedia --hidden-import dispatch \
             --collect-submodules num2words \
-            --add-data "protokoll_ki/web:protokoll_ki/web" start.py
+            --add-data "protokoll_ki/web:protokoll_ki/web" \
+            --add-data "LICENSE:." --add-data "DRITTANBIETER.md:." --add-data "LIZENZEN:LIZENZEN" start.py
           # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)
           P="dist/Protokoll KI.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
           plutil -insert NSAppleEventsUsageDescription -string "Protokoll KI öffnet fertige Mails mit Anhang in Apple Mail bzw. Outlook – gesendet wird nur, wenn Sie dort auf Senden drücken." "$P"
           plutil -replace LSMinimumSystemVersion -string "13.0" "$P" || plutil -insert LSMinimumSystemVersion -string "13.0" "$P"
           find "dist/Protokoll KI.app" -name "opencv-4.9.0.js" | grep -q .
+          # Lizenzen müssen in der App liegen (LGPL: PySide6/Qt, num2words)
+          find "dist/Protokoll KI.app" -name "LGPL-3.0.txt" | grep -q .
+          find "dist/Protokoll KI.app" -name "DRITTANBIETER.md" | grep -q .
           codesign --force --deep --sign - "dist/Protokoll KI.app"
           VERSION=$(python -c "import protokoll_ki; print(protokoll_ki.__version__)")
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"

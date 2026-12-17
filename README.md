@@ -65,3 +65,9 @@ Continuity Camera, Menüleiste und LaunchAgent, Mail/Outlook/WhatsApp öffnen, K
 
 Abhängigkeiten: PySide6 (LGPL), requests (Apache), pypdfium2 (Apache/BSD), Pillow (HPND), reportlab (BSD), python-docx (MIT),
 openpyxl (MIT), watchdog (Apache), pyobjc (MIT), OpenCV.js (Apache). Modelle: Qwen (Apache 2.0), Whisper (MIT).
+
+## Lizenz
+
+Der Code von Protokoll KI steht unter der MIT-Lizenz (`LICENSE`). Mitgelieferte Bibliotheken behalten ihre eigene Lizenz –
+PySide6/Qt (LGPL 3.0) und num2words (LGPL 2.1) liegen in der App als austauschbare Dateien. Übersicht, Quellen und
+Austausch: `DRITTANBIETER.md`, Lizenztexte in `LIZENZEN/` (in der App unter `Contents/Resources/LIZENZEN/`).
