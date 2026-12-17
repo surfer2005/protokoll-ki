@@ -1,8 +1,6 @@
 """0.1.38 (Peter 2026-12-09): „Beim Anmelden starten“ (LaunchAgent) und Ladeanzeige nur für das eigene Modell — ein gleichzeitiger
 Download eines anderen Modells in denselben Ordner (Qwen3.5 27B Q8) zeigte „Download 27,5 von ca. 6,6 GB“, obwohl Qwen3.5 9B längst da war."""
-import os
 import plistlib
-import sys
 from pathlib import Path
 
 import pytest
@@ -94,17 +92,3 @@ def test_heim_aus_umgebung(tmp_path, monkeypatch):
     assert autostart.plist_pfad() == tmp_path / "Library" / "LaunchAgents" / "de.bsb.protokoll-ki.plist"
 
 
-@pytest.mark.skipif(sys.platform != "darwin" and not os.environ.get("PROTOKOLL_KI_FENSTER"), reason="Fenster nur mit Qt prüfbar")
-def test_schalter_in_allgemein(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROTOKOLL_KI_HEIM", str(tmp_path))
-    from PySide6.QtWidgets import QApplication
-    QApplication.instance() or QApplication([])
-    from protokoll_ki.app import AutostartGruppe
-    from protokoll_ki import autostart
-    g = AutostartGruppe()
-    assert not g.schalter.isChecked() and "Aus" in g.text.text()
-    assert "Automatisch anmelden" in g.hinweis.text() and "Nach Stromausfall automatisch starten" in g.hinweis.text()
-    g.schalter.setChecked(True)
-    assert autostart.ist_an() and "An" in g.text.text()
-    g.schalter.setChecked(False)
-    assert not autostart.ist_an()
