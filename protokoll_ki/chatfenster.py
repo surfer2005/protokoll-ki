@@ -59,9 +59,21 @@ class Eingabe(QPlainTextEdit):
         super().keyPressEvent(e)
 
 
+def tabellen_frei(md: str) -> str:
+    """Eine Markdown-Tabelle direkt unter einer Textzeile (ohne Leerzeile) erkennt Qt nicht als Tabelle — Leerzeile davor einfügen."""
+    z = md.split("\n")
+    raus = []
+    for i, zeile in enumerate(z):
+        kopf = zeile.lstrip().startswith("|") and i + 1 < len(z) and re.match(r"^\s*\|?\s*:?-{3,}", z[i + 1] or "")
+        if kopf and raus and raus[-1].strip() and not raus[-1].lstrip().startswith("|"):
+            raus.append("")
+        raus.append(zeile)
+    return "\n".join(raus)
+
+
 def md_html(md: str) -> str:
     """Markdown → HTML-Stück (Qt: QTextDocument), für den Verlauf mit Sprechblasen."""
-    d = QTextDocument(); d.setMarkdown(md or "")
+    d = QTextDocument(); d.setMarkdown(tabellen_frei(md or ""))
     m = re.search(r"<body[^>]*>(.*)</body>", d.toHtml(), re.S)
     return m.group(1) if m else ""
 
@@ -690,7 +702,7 @@ class ChatFenster(QWidget):
 
     # ---------- Protokoll KI: Absichten, Aufnahme, Protokoll ----------
     def _sagen(self, text: str, **mehr) -> None:
-        self.nachrichten.append({"role": "assistant", "content": text, **mehr}); self.ablegen(); self.verlauf_zeigen()
+        self.nachrichten.append({"role": "assistant", "content": text, "app": True, **mehr}); self.ablegen(); self.verlauf_zeigen()
 
     def absicht_behandeln(self, text: str) -> bool:
         """Bitten, die die App selbst erledigt (statt das Modell zu fragen) → True, wenn erledigt."""
@@ -773,12 +785,18 @@ class ChatFenster(QWidget):
         MailNotizDialog(self, m.get("betreff", ""), m.get("text", ""), kontakte, weg, self.cfg.get("mail_programm", "auto")).exec()
 
     def notizen(self) -> str:
-        """Die jüngste Abschrift im Gespräch, sonst längere eigene Notizen (eingefügter Text)."""
+        """Die jüngste Abschrift im Gespräch, sonst längere eigene Notizen (eingefügter Text), sonst das, was der Nutzer im Chat
+        geschrieben hat (Peter 18.12.: „Protokoll erstellen“ nach einem Chat ging nicht, die Mail-Notiz schon) — ohne die Bitten an
+        die App selbst und ohne die Antworten der KI (dort stehen ihre Deutungen, nicht die Angaben)."""
         for m in reversed(self.nachrichten):
             if m["role"] == "user" and m.get("abschrift"):
                 return m["content"]
         lang = [m["content"] for m in self.nachrichten if m["role"] == "user" and len(m["content"]) >= 200]
-        return lang[-1] if lang else ""
+        if lang:
+            return lang[-1]
+        eigene = [m["content"].strip() for m in self.nachrichten if m["role"] == "user" and not m.get("anhang")
+                  and absicht.erkennen(m["content"])["art"] == "chat" and len(m["content"].strip()) >= 20]
+        return "\n\n".join(eigene)
 
     def _letztes_protokoll(self):
         ids = [m["entwurf"]["id"] for m in self.nachrichten if m.get("entwurf")]

@@ -39,7 +39,7 @@ def anweisung(v: dict, rahmen: dict, sprache: str = "de") -> str:
             f"Teilnehmer: {teil}. Protokoll schreibt: {rahmen.get('verfasser') or '?'}.\n"
             "Regeln: kurz und sachlich, ganze Sätze nur wo nötig. Je Thema/Aufgabe/Mangel eine Zeile. Erfinde NICHTS — keine Namen, "
             f"Termine, Fristen oder Zahlen, die nicht genannt wurden. Fehlt etwas oder ist es unklar, schreibe genau \"{LUECKE}\". "
-            "Datumsangaben als TT.MM.JJJJ.")
+            "Datumsangaben als TT.MM.JJJJ; ein Datum ohne Jahr meint das nächste kommende ab dem Protokolldatum.")
 
 
 def nachricht(text: str) -> str:

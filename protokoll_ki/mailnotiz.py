@@ -3,6 +3,8 @@ der Aufnahme eine kurze Mail (Betreff + Text); darunter „Senden per E-Mail“ 
 Reine Teile (Auftrag an das Modell, Antwort zerlegen) — ohne Qt, testbar."""
 import re
 
+from . import absicht
+
 SYSTEM = ("Du schreibst eine kurze, sachliche E-Mail auf Deutsch aus den Angaben des Nutzers. Antworte GENAU in dieser Form:\n"
           "Betreff: <kurzer Betreff>\n\n<Text der Mail mit Anrede und Gruß>\n\n"
           "Regeln: nur was in den Angaben steht, nichts erfinden. Fehlt etwas Wichtiges (Name, Datum, Ort), schreib es als [ … ] in eckigen "
@@ -16,8 +18,10 @@ def quelle(nachrichten: list, bitte: str) -> str:
             return "Abschrift der Besprechung:\n" + m["content"]
     teile = []
     for m in nachrichten[-10:]:
-        if m.get("wahl") or m.get("mail") or m.get("entwurf"):
-            continue
+        if m.get("wahl") or m.get("mail") or m.get("entwurf") or m.get("app"):
+            continue                                   # Hinweise der App selbst („Dafür brauche ich …“) sind kein Inhalt
+        if m.get("role") == "user" and absicht.erkennen(m.get("content", ""))["art"] != "chat":
+            continue                                   # Bitten an die App („Protokoll erstellen“) ebenso
         if m.get("role") == "user" and m.get("content", "").strip() == bitte.strip():
             continue
         wer = "Nutzer" if m.get("role") == "user" else "Assistent"
@@ -31,7 +35,12 @@ def auftrag(nachrichten: list, bitte: str) -> list[dict]:
     """Nachrichten an das Modell."""
     q = quelle(nachrichten, bitte)
     inhalt = (q + "\n\n" if q else "") + "Bitte: " + bitte
-    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": inhalt}]
+    from datetime import date
+    from .gespraech import WOCHENTAG
+    d = date.today()
+    heute = (f" Heute ist {WOCHENTAG[d.weekday()]}, der {d:%d.%m.%Y}; ein Datum ohne Jahr meint das nächste kommende. "
+             "Übernimm ein Datum nur so, wie es in den Angaben des Nutzers steht.")
+    return [{"role": "system", "content": SYSTEM + heute}, {"role": "user", "content": inhalt}]
 
 
 def zerlegen(antwort: str) -> dict:
