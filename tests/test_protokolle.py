@@ -155,3 +155,12 @@ def test_pdf_und_word(tmp_path):
     doc = Document(d["docx"])
     assert any("Festgestellte Mängel" in x.text for x in doc.paragraphs)
     assert "Lose Bohle" in ausgabe.html_vorschau(p, v, brief)
+
+
+def test_langer_satz_mit_protokoll_ist_chat():
+    """Peter 18.12.: erst chatten, am Ende „Protokoll erstellen“ — ein langer Satz mit „Protokoll“ darin ist kein Befehl."""
+    lang = ("Ich möchte ein Protokoll an die Geschäftsleitung erstellen kannst du mir dabei helfen und zwar geht es darum "
+            "wir haben den Kai endlich fertig entwickelt")
+    assert absicht.erkennen(lang) == {"art": "chat"}
+    assert absicht.erkennen("Kannst du mir helfen, eine Mail-Notiz an das Team zu formulieren, in der steht, dass wir am Montag starten?") == {"art": "chat"}
+    assert absicht.erkennen("Ich möchte ein Protokoll erstellen") == {"art": "protokoll"}

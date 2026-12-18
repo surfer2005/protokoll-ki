@@ -5,7 +5,7 @@
 - „Was ist heute reingekommen?“, „Eingang“, „abgelegt“ → eingang
 - „Wo liegt …?“, „finde …“, „such …“ → suchen (Suchbegriff)
 - „Mail-Notiz erstellen“, „schreib eine Mail …“ → mailnotiz (kurze Mail aus dem Gespräch, Peter 17.12.)
-- alles andere → chat (das Modell antwortet ganz normal)
+- alles andere → chat (das Modell antwortet ganz normal); ebenso jede Nachricht mit mehr als 12 Wörtern
 """
 import re
 
@@ -17,8 +17,20 @@ EINGANG = re.compile(r"reingekommen|hereingekommen|eingang|abgelegt|eingegangen"
 SUCHEN = re.compile(r"\bwo liegt\b|\bwo ist\b|\bfinde\b|\bsuch(e|en)?\b|\bwhere is\b|\bfind\b", re.I)
 
 
+MAX_WOERTER = 12          # Ablage-Fragen („Wo liegt die Rechnung von …?“)
+MAX_BEFEHL = 6            # „Protokoll erstellen“, „Mail-Notiz erstellen“, „schick das Protokoll“ — nur als knappe Bitte
+
+
 def erkennen(text: str) -> dict:
+    """Nur eine KURZE Bitte ist ein Befehl an die App. Längere Nachrichten sind ein normaler Chat, auch wenn „Protokoll“ oder „Mail“
+    darin vorkommt (Peter 18.12.: „Ich möchte ein Protokoll an die Geschäftsleitung erstellen, kannst du mir dabei helfen …“ fragte
+    sofort nach der Vorlage — gewollt ist: erst chatten, am Ende „Protokoll erstellen“)."""
     t = str(text or "").strip()
+    n = len(t.split())
+    if n > MAX_WOERTER:
+        return {"art": "chat"}
+    if n > MAX_BEFEHL and (MAILNOTIZ.search(t) or PROTOKOLL.search(t)):
+        return {"art": "chat"}             # „Ich möchte ein Protokoll an die Geschäftsleitung …“ → normaler Chat
     if MAILNOTIZ.search(t):
         return {"art": "mailnotiz"}
     if VERSENDEN.search(t) and (PROTOKOLL.search(t) or re.search(r"\b(es|das|ihn|sie)\b", t, re.I)):
