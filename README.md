@@ -20,6 +20,9 @@ Voraussetzung: Mac mit Apple-Chip (M1–M4), macOS 13 oder neuer (Ton des Macs a
 ## Was die App kann
 - **Chat** mit Gesprächsliste (suchen, umbenennen, löschen) und „Vorlesen“ unter jeder Antwort (feste Männerstimme).
   Im Chat auch: „Protokoll erstellen“, „Was ist heute reingekommen?“, „Wo liegt …?“, „schick das Protokoll (per WhatsApp)“.
+  Dokumente wie bei Claude: „Erstell mir ein Besprechungsprotokoll mit Teilnehmer …, Thema A …“ → Entwurf direkt im Chat; danach
+  „Bei Thema A ist Herr Weber verantwortlich, ergänze Thema C …“ → derselbe Entwurf wird geändert (bis zur Freigabe). Ebenso
+  „Schreib daraus eine Mail“ / „Mach sie kürzer“. Was gemeint ist, entscheidet die KI (`dokument_ki.py`), feste Regeln als Rückfall.
 - **Aufnahme**: nur Mikrofon oder Mikrofon + Ton des Macs (Teams, Zoom …). Vor „Ton des Macs“ Pflicht-Bestätigung
   „Alle Teilnehmer wurden informiert und sind einverstanden“ (§ 201 StGB). Abschrift mit Whisper; **der Ton wird danach gelöscht**.
 - **Protokolle** nach Vorlage (Besprechungsprotokoll · Telefonnotiz · Begehung / Abnahme, eigene Vorlagen als Datei weitergebbar).

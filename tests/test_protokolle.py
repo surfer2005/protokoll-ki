@@ -163,4 +163,4 @@ def test_langer_satz_mit_protokoll_ist_chat():
             "wir haben den Kai endlich fertig entwickelt")
     assert absicht.erkennen(lang) == {"art": "chat"}
     assert absicht.erkennen("Kannst du mir helfen, eine Mail-Notiz an das Team zu formulieren, in der steht, dass wir am Montag starten?") == {"art": "chat"}
-    assert absicht.erkennen("Ich möchte ein Protokoll erstellen") == {"art": "protokoll"}
+    assert absicht.erkennen("Protokoll erstellen") == {"art": "protokoll"}

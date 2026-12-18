@@ -1,6 +1,7 @@
 """Die Werkbank: EINE Stelle für alles, was mit Protokollen passiert — für das App-Fenster UND den Browser-Zugang.
 Entwurf schreiben (Modell), Lücken füllen, Freigeben (Stempel, PDF/Word in den Speicherort), Versand vorbereiten, Handy-Scans
 ablegen. Kein Qt hier; das Modell kommt über `engine_holen()` (startet es bei Bedarf)."""
+import json
 import secrets
 from datetime import date, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from . import ausgabe, entwurf, versand
 from .ablage_dienst import Zustand, neuer_eingang, pfad_aufloesen
 from .namensliste import Namensliste
 from .protokolle import Protokolle, datum_de, namen_vorne
-from .vorlagen import LUECKE, Vorlagen, luecken
+from .vorlagen import LUECKE, GesperrtFehler, Vorlagen, luecken
 
 HANDY_EINGANG = "Handy-Scans"
 
@@ -63,6 +64,30 @@ class Werkbank:
         b = entwurf.blatt_aus_antwort(antwort, v, rahmen)
         return self.protokolle.neu(v, titel or (b["titel"] if not b["titel"].startswith("?") else v["name"]), datum, b, besitzer,
                                    teilnehmer, art_ort, text)
+
+    def ki_aendern(self, pid: str, anweisung: str, beim_schreiben=lambda t: True) -> dict:
+        """Entwurf nach einer Anweisung im Chat ändern („Bei Thema A ist Herr Weber verantwortlich“) — wie bei Claude, Peter 18.12.
+        Nur im Entwurf (freigegeben = gesperrt). Liest das Modell nichts Brauchbares, bleibt der Entwurf unverändert (Fehler)."""
+        from . import dokument_ki
+        p = self.protokolle.laden(pid)
+        if p is None:
+            raise KeyError(pid)
+        if p["stand"] != "entwurf":
+            raise GesperrtFehler("Das Protokoll ist freigegeben und gesperrt.")
+        v = self.vorlagen.holen(p["vorlage"])
+        eng = self.engine_holen() if self.engine_holen else None
+        if eng is None:
+            raise RuntimeError("Kein Modell verfügbar.")
+        system = dokument_ki.aendern_anweisung(json.dumps(entwurf.geruest(v), ensure_ascii=False), wer=self.verfasser())
+        antwort, _e, _a = eng.chat([{"role": "system", "content": system},
+                                    {"role": "user", "content": dokument_ki.aendern_nachricht(p["blatt"], anweisung)}],
+                                   max_tokens=3500, temperatur=0.1, beim_schreiben=beim_schreiben)
+        if not entwurf.json_finden(antwort):
+            raise ValueError("Die KI hat keine lesbare Fassung geliefert – der Entwurf ist unverändert.")
+        b = dokument_ki.fotos_behalten(p["blatt"], entwurf.blatt_aus_antwort(antwort, v, {}))
+        if b["titel"].startswith("?") and not p["blatt"].get("titel", "").startswith("?"):
+            b["titel"] = p["blatt"]["titel"]
+        return self.protokolle.aendern(pid, blatt=b, titel=b["titel"])
 
     def luecken(self, p: dict) -> list[dict]:
         return luecken(p["blatt"], self.vorlagen.holen(p["vorlage"]))

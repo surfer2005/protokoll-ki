@@ -10,6 +10,7 @@ Zusätzlich für Protokolle:
 """
 import base64
 import html
+import json
 import re
 import subprocess
 import tempfile
@@ -242,7 +243,7 @@ class ChatFenster(QWidget):
         self.feld = QFrame(); self.feld.setObjectName("feld")
         zeile = QHBoxLayout(self.feld); zeile.setContentsMargins(8, 5, 6, 5); zeile.setSpacing(6)
         self.plus = rund("+", "Bild oder PDF anhängen"); self.plus.clicked.connect(self.anhang_waehlen)
-        self.eingabe = Eingabe(); self.eingabe.setPlaceholderText("Nachricht … z. B. „jetzt Protokoll“  ↵ zum Senden, ⇧↵ neue Zeile")
+        self.eingabe = Eingabe(); self.eingabe.setPlaceholderText("Nachricht … z. B. „Erstell mir daraus ein Besprechungsprotokoll“  ↵ zum Senden, ⇧↵ neue Zeile")
         self.eingabe.setFrameShape(QFrame.NoFrame); self.eingabe.senden.connect(self.senden)
         self.eingabe.textChanged.connect(self.hoehe_anpassen)
         self.aufnahme_text = QLabel(""); self.aufnahme_text.hide()
@@ -387,6 +388,9 @@ class ChatFenster(QWidget):
             return
         if text and not self.anhang and self.absicht_behandeln(text):
             return
+        if text and not self.anhang and not getattr(self, "_nur_chat", False) and self.dokument_pruefen(text):
+            return
+        self._nur_chat = False
         engine = self.engine_holen()
         if not engine:
             self.hinweis.setText("Kein Antwort-Modell auf dem Mac — unter „Weitere Modelle laden …“ eines laden."); return
@@ -450,6 +454,16 @@ class ChatFenster(QWidget):
         self._tokens = (ein, aus, sek)
 
     def antwort_fertig(self, text: str, fehler: str):
+        if text.startswith("\x00auftrag:"):
+            self.laeuft = False; self.hinweis.setText("")
+            self.auftrag_ausfuehren(json.loads(text.split(":", 1)[1])); return
+        if text.startswith("\x00geaendert:") or fehler.startswith("Ändern ging nicht"):
+            self.laeuft = False; self.hinweis.setText(fehler)
+            if text:
+                self.entwurf_fertig(text.split(":", 1)[1], geaendert=True)
+            else:
+                self._sagen(fehler.replace("Ändern ging nicht: ", "Das konnte ich nicht ändern: "))
+            return
         if text.startswith("\x00mail:") or fehler.startswith("Mail-Notiz ging nicht"):
             self.laeuft = False; self.hinweis.setText(fehler)
             if text:
@@ -788,15 +802,24 @@ class ChatFenster(QWidget):
         """Die jüngste Abschrift im Gespräch, sonst längere eigene Notizen (eingefügter Text), sonst das, was der Nutzer im Chat
         geschrieben hat (Peter 18.12.: „Protokoll erstellen“ nach einem Chat ging nicht, die Mail-Notiz schon) — ohne die Bitten an
         die App selbst und ohne die Antworten der KI (dort stehen ihre Deutungen, nicht die Angaben)."""
-        for m in reversed(self.nachrichten):
-            if m["role"] == "user" and m.get("abschrift"):
-                return m["content"]
-        lang = [m["content"] for m in self.nachrichten if m["role"] == "user" and len(m["content"]) >= 200]
-        if lang:
-            return lang[-1]
-        eigene = [m["content"].strip() for m in self.nachrichten if m["role"] == "user" and not m.get("anhang")
-                  and absicht.erkennen(m["content"])["art"] == "chat" and len(m["content"].strip()) >= 20]
-        return "\n\n".join(eigene)
+        start = 0
+        for i in range(len(self.nachrichten) - 1, -1, -1):
+            if self.nachrichten[i]["role"] == "user" and self.nachrichten[i].get("abschrift"):
+                start = i
+                break
+        teile = []
+        for m in self.nachrichten[start:]:
+            if m["role"] != "user" or m.get("anhang"):
+                continue
+            t = m["content"].strip()
+            if m.get("abschrift"):
+                teile.append("Abschrift:\n" + t); continue
+            if m.get("aktion") in ("protokoll_aendern", "mail_aendern", "mail_neu"):
+                continue                               # Änderungswünsche an Dokumente sind kein Inhalt
+            if len(t) < 20 or (not m.get("aktion") and absicht.erkennen(t)["art"] != "chat"):
+                continue                               # „Protokoll erstellen“, „Besprechungsprotokoll“ …
+            teile.append(t)
+        return "\n\n".join(teile)
 
     def _letztes_protokoll(self):
         ids = [m["entwurf"]["id"] for m in self.nachrichten if m.get("entwurf")]
@@ -807,11 +830,11 @@ class ChatFenster(QWidget):
         l = self.werkbank.protokolle.liste("") if self.werkbank else []
         return l[0] if l else None
 
-    def protokoll_erstellen(self, vid: str):
+    def protokoll_erstellen(self, vid: str, bitte: str | None = None):
         if self.laeuft:
             return
         v = self.werkbank.vorlagen.holen(vid)
-        if not any(m.get("role") == "user" and m.get("content") == v["name"] for m in self.nachrichten[-1:]):
+        if bitte is None and not any(m.get("role") == "user" and m.get("content") == v["name"] for m in self.nachrichten[-1:]):
             self.nachrichten.append({"role": "user", "content": v["name"]}); self.ablegen()
         text = self.notizen()
         self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac schreibt den Entwurf …"); self.verlauf_zeigen("")
@@ -828,15 +851,107 @@ class ChatFenster(QWidget):
                 self.bote.fertig.emit("", f"Entwurf ging nicht: {ex}")
         threading.Thread(target=los, daemon=True).start()
 
-    def entwurf_fertig(self, pid: str):
+    def entwurf_fertig(self, pid: str, geaendert: bool = False):
+        from .dokument_ki import blatt_markdown
         from .entwurf import zusammenfassung
         p = self.werkbank.protokolle.laden(pid)
         v = self.werkbank.vorlagen.holen(p["vorlage"])
         n = len(self.werkbank.luecken(p))
-        satz = ("Eine Stelle habe ich nicht verstanden, sie ist gelb markiert." if n == 1 else
-                f"{n} Stellen habe ich nicht verstanden, die sind gelb markiert." if n else "Alles ausgefüllt.")
-        self._sagen(f"Fertig – nach der Vorlage „{v['name']}“. {satz} Bitte prüfen und dann freigeben.",
+        satz = ("Eine Stelle fehlt noch, sie ist markiert." if n == 1 else
+                f"{n} Stellen fehlen noch, die sind markiert." if n else "Alles ausgefüllt.")
+        kopf = (f"Geändert. {satz}" if geaendert else f"Fertig – nach der Vorlage „{v['name']}“. {satz}")
+        self._sagen(f"{kopf} Sag mir einfach, was ich ändern oder ergänzen soll – oder öffne den Entwurf zum Freigeben.\n\n"
+                    + blatt_markdown(p["blatt"], v),
                     entwurf={"id": pid, "vorlage": v["name"], "titel": p["titel"], "karte": zusammenfassung(p["blatt"], v, n)})
+
+    # ---------- Dokumente wie bei Claude: die KI entscheidet (Peter 18.12.) ----------
+    def _offener_entwurf(self):
+        p = self._letztes_protokoll() if self.werkbank else None
+        ids = {m["entwurf"]["id"] for m in self.nachrichten if m.get("entwurf")}
+        return p if p and p["id"] in ids and p.get("stand") == "entwurf" else None
+
+    def _letzte_mail(self):
+        for i in range(len(self.nachrichten) - 1, -1, -1):
+            if self.nachrichten[i].get("mail"):
+                return i, self.nachrichten[i]["mail"]
+        return None, None
+
+    def dokument_pruefen(self, text: str) -> bool:
+        """Sieht die Nachricht nach Protokoll/Mail oder einer Änderung daran aus, fragt die App die KI, was gemeint ist (im
+        Hintergrund). → True, wenn das übernommen wurde; sonst antwortet die KI ganz normal."""
+        from . import dokument_ki
+        p = self._offener_entwurf()
+        _i, mail = self._letzte_mail()
+        if self.werkbank is None or not dokument_ki.kandidat(text, bool(p), bool(mail)):
+            return False
+        engine = self.engine_holen()
+        if not engine or (not engine.bereit() and not modelle.auf_dem_mac(f"llm:{engine.modell_key}")):
+            return False
+        self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
+        self.laeuft = True; self.hinweis.setText("Einen Moment …"); self.verlauf_zeigen("")
+        vorlagen = self.werkbank.vorlagen.alle()
+        system = dokument_ki.frage(p["titel"] if p else "", (mail or {}).get("betreff", "") or ("Mail" if mail else ""), vorlagen)
+
+        def los():
+            try:
+                if not engine.bereit():
+                    self.bote.hinweis.emit(f"{engine.modell_name} wird gestartet …")
+                    engine.starten(fortschritt=lambda t, _p: self.bote.hinweis.emit(t))
+                antwort = engine.json_fragen(system, text[:2000], max_tokens=60)
+            except Exception:  # noqa: BLE001 — dann entscheiden die Regeln
+                antwort = ""
+            d = dokument_ki.lesen(antwort, text, bool(p), bool(mail), vorlagen)
+            self.bote.fertig.emit("\x00auftrag:" + json.dumps({**d, "text": text}), "")
+        threading.Thread(target=los, daemon=True).start()
+        return True
+
+    def auftrag_ausfuehren(self, d: dict):
+        from .vorlagen import VORGABE, vorlage_aus_bitte
+        text, a = d.get("text", ""), d.get("aktion")
+        self.nachrichten[-1]["aktion"] = a
+        if a == "protokoll_neu":
+            vid = d.get("vorlage") or vorlage_aus_bitte(text, self.werkbank.vorlagen.alle()) or VORGABE
+            self.protokoll_erstellen(vid, bitte=text)
+        elif a == "protokoll_aendern":
+            self.protokoll_ki_aendern(text)
+        elif a == "mail_neu":
+            self.mailnotiz_erstellen(text)
+        elif a == "mail_aendern":
+            self.mail_ki_aendern(text)
+        else:                                          # normaler Chat: die Nachricht geht an die KI wie immer
+            self.nachrichten.pop(); self.ablegen()
+            self.eingabe.setPlainText(text); self._nur_chat = True; self.senden()
+
+    def protokoll_ki_aendern(self, anweisung: str):
+        p = self._offener_entwurf()
+        if not p:
+            self._sagen("Ich finde keinen offenen Entwurf zum Ändern."); return
+        self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac ändert den Entwurf …"); self.verlauf_zeigen("")
+
+        def los():
+            try:
+                q = self.werkbank.ki_aendern(p["id"], anweisung)
+                self.bote.fertig.emit("\x00geaendert:" + q["id"], "")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.fertig.emit("", f"Ändern ging nicht: {ex}")
+        threading.Thread(target=los, daemon=True).start()
+
+    def mail_ki_aendern(self, anweisung: str):
+        from . import dokument_ki, mailnotiz
+        _i, mail = self._letzte_mail()
+        engine = self.engine_holen()
+        if not mail or not engine:
+            self._sagen("Ich finde keine Mail-Notiz zum Ändern."); return
+        nachr = dokument_ki.mail_aendern_auftrag(mailnotiz.auftrag([], "")[0]["content"], mail, anweisung)
+        self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac ändert die Mail …"); self.verlauf_zeigen("")
+
+        def los():
+            try:
+                antwort, _e, _a = engine.chat(nachr, 700, 0.3, lambda t: (self.bote.text.emit(t), True)[1])
+                self.bote.fertig.emit("\x00mail:" + antwort, "")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.fertig.emit("", f"Mail-Notiz ging nicht: {ex}")
+        threading.Thread(target=los, daemon=True).start()
 
     def aufnahme_fragen(self):
         if self.laeuft or self.aufnahme_karte.laeuft():

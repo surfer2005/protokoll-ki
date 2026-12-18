@@ -2,7 +2,7 @@ from protokoll_ki import absicht, mailnotiz
 
 
 def test_absicht_mailnotiz():
-    for t in ["Ich möchte gerne 'ne Mail-Notiz erstellen", "Mailnotiz bitte", "schreib mir eine kurze Mail",
+    for t in ["Mail-Notiz erstellen", "Mailnotiz bitte", "kurze Mail schreiben",
               "E-Mail erstellen", "Erstelle eine Mail dazu"]:
         assert absicht.erkennen(t)["art"] == "mailnotiz", t
     assert absicht.erkennen("mach eine Telefonnotiz")["art"] == "protokoll"
@@ -11,6 +11,8 @@ def test_absicht_mailnotiz():
     # Peter 18.12.: Befehle nur als knappe Bitte — längere Sätze sind normaler Chat
     assert absicht.erkennen("schreib mir eine kurze Mail an Herrn Bode wegen Montag")["art"] == "chat"
     assert absicht.erkennen("Ich möchte ein Protokoll an die Geschäftsleitung erstellen")["art"] == "chat"
+    assert absicht.erkennen("Was ist ein Protokoll?")["art"] == "chat"
+    assert absicht.erkennen("Ich möchte gerne 'ne Mail-Notiz erstellen")["art"] == "chat"
 
 
 def test_zerlegen():

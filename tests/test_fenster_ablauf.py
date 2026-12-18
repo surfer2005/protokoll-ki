@@ -79,7 +79,7 @@ def test_chat_protokoll_mit_rueckfrage_und_entwurf(fenster):
     c.verweis_geklickt(QUrl("vorlage:besprechung"))
     assert warten(app, lambda: any(m.get("entwurf") for m in c.nachrichten))
     e = c.nachrichten[-1]
-    assert "nicht verstanden" in e["content"] and "gelb markiert" in e["content"] and e["entwurf"]["vorlage"] == "Besprechungsprotokoll"
+    assert ("fehlen noch" in e["content"] or "fehlt noch" in e["content"]) and "markiert" in e["content"] and e["entwurf"]["vorlage"] == "Besprechungsprotokoll"
     pid = e["entwurf"]["id"]
     geoeffnet = []
     c.entwurf_oeffnen.connect(geoeffnet.append)

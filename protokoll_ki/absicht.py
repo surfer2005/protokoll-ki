@@ -18,7 +18,8 @@ SUCHEN = re.compile(r"\bwo liegt\b|\bwo ist\b|\bfinde\b|\bsuch(e|en)?\b|\bwhere 
 
 
 MAX_WOERTER = 12          # Ablage-Fragen („Wo liegt die Rechnung von …?“)
-MAX_BEFEHL = 6            # „Protokoll erstellen“, „Mail-Notiz erstellen“, „schick das Protokoll“ — nur als knappe Bitte
+MAX_BEFEHL = 4            # „Protokoll erstellen“, „Mail-Notiz erstellen“ (= die Knöpfe unten), „jetzt Protokoll“ — keine Frage
+MAX_VERSAND = 6           # „schick das Protokoll per WhatsApp“
 
 
 def erkennen(text: str) -> dict:
@@ -29,8 +30,10 @@ def erkennen(text: str) -> dict:
     n = len(t.split())
     if n > MAX_WOERTER:
         return {"art": "chat"}
-    if n > MAX_BEFEHL and (MAILNOTIZ.search(t) or PROTOKOLL.search(t)):
-        return {"art": "chat"}             # „Ich möchte ein Protokoll an die Geschäftsleitung …“ → normaler Chat
+    if (MAILNOTIZ.search(t) or PROTOKOLL.search(t)) and not VERSENDEN.search(t) and (n > MAX_BEFEHL or t.endswith("?")):
+        return {"art": "chat"}             # „Ich möchte ein Protokoll an die Geschäftsleitung …“, „Was ist ein Protokoll?“ → Chat
+    if VERSENDEN.search(t) and (n > MAX_VERSAND or t.endswith("?")):
+        return {"art": "chat"}
     if MAILNOTIZ.search(t):
         return {"art": "mailnotiz"}
     if VERSENDEN.search(t) and (PROTOKOLL.search(t) or re.search(r"\b(es|das|ihn|sie)\b", t, re.I)):
