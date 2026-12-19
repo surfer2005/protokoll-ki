@@ -50,14 +50,19 @@ class AblageSeite(QWidget):
         self.verlauf.verticalHeader().hide(); self.verlauf.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verlauf.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         vw = QWidget(); vl = QVBoxLayout(vw); vl.addWidget(self.verlauf)
-        vl.addWidget(leise("Rückgängig legt die Datei wieder mit altem Namen in den Eingang und löscht die Kopie bzw. holt das Original zurück."))
+        vz = QHBoxLayout()
+        vz.addWidget(leise("Rückgängig legt die Datei wieder mit altem Namen in den Eingang und löscht die Kopie bzw. holt das Original zurück."), 1)
+        vweg = QPushButton("Verlauf löschen …"); vweg.clicked.connect(self._verlauf_loeschen); vz.addWidget(vweg); vl.addLayout(vz)
         self.reiter.addTab(vw, "Verlauf")
         self.regeln_w = QWidget(); self._regeln_bauen(); self.reiter.addTab(self.regeln_w, "Regeln")
         # Protokoll (0.1.7): was Fenster und Hintergrunddienst getan haben — gelesen, abgelegt, zu prüfen, Fehler
         self.prot = QTableWidget(0, 3); self.prot.setHorizontalHeaderLabels(["Wann", "Wer", "Was"])
         self.prot.verticalHeader().hide(); self.prot.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.prot.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.reiter.addTab(self.prot, "Protokoll")
+        pw = QWidget(); pl = QVBoxLayout(pw); pl.setContentsMargins(0, 0, 0, 0); pl.addWidget(self.prot, 1)
+        pz = QHBoxLayout(); pz.addStretch(); pweg = QPushButton("Protokoll löschen …"); pweg.clicked.connect(self._protokoll_loeschen)
+        pz.addWidget(pweg); pl.addLayout(pz)
+        self.reiter.addTab(pw, "Protokoll")
         self.uhr = QTimer(self); self.uhr.timeout.connect(self.auffrischen_wenn_geaendert); self._stand = None
 
     # ---------- Eingänge ----------
@@ -317,6 +322,21 @@ class AblageSeite(QWidget):
             e = self.a.z.get("einstellung", {}); e.update(w); self.a.z.set("einstellung", e)
 
     # ---------- Auffrischen ----------
+    def _verlauf_loeschen(self):
+        """Verlauf leeren (0.1.7, Peter 19.12.). Die abgelegten Dateien bleiben, wo sie sind; danach gibt es für diese Einträge kein Rückgängig."""
+        n = len(self.a.z.verlauf())
+        if not n:
+            return
+        if QMessageBox.question(self, "Verlauf löschen", f"Alle {n} Einträge im Verlauf löschen?\n\nDie abgelegten Dateien bleiben, wo sie sind. "
+                                "„Rückgängig“ ist für diese Einträge danach nicht mehr möglich.") != QMessageBox.Yes:
+            return
+        self.a.verlauf_loeschen(); self.auffrischen()
+
+    def _protokoll_loeschen(self):
+        if QMessageBox.question(self, "Protokoll löschen", "Alle Einträge im Protokoll löschen?") != QMessageBox.Yes:
+            return
+        self.a.z.set("protokoll", []); self.auffrischen()
+
     def _protokoll_zeigen(self):
         z = self.a.z.get("protokoll", [])[:200]
         self.prot.setRowCount(len(z))

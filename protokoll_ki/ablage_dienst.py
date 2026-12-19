@@ -298,6 +298,14 @@ class Ablage:
         self.melden(f"Zu prüfen: {pfad.name} – {warum}")
         return vs
 
+    def verlauf_loeschen(self) -> int:
+        """Verlauf leeren → Zahl der Einträge. Gesicherte Originale (für Rückgängig beim Verschieben) bleiben im Ordner „originale“."""
+        with self.z.sperre():
+            n = len(self.z.verlauf()); self.z.set("verlauf", [])
+        self.melden(f"Verlauf gelöscht ({n} Einträge)")
+        self.stand_schreiben()
+        return n
+
     def _verlauf_dazu(self, h: dict) -> None:
         v = self.z.verlauf(); v.insert(0, h); self.z.set("verlauf", v[:MAX_VERLAUF])
 

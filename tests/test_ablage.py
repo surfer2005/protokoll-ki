@@ -167,3 +167,11 @@ def test_neue_arten_haben_ordner_auch_mit_alter_einstellung():
         vs = ab.entscheiden("/x/a.pdf", erk, [], {"auto": True}, ab.MUSTER, "", alt, datetime(2026, 12, 19))
         assert vs["ziel"] == erwartet, (art, vs["ziel"])
     assert "Protokoll" in ab.ARTEN and "Besprechungsprotokoll" in ab.ART_HINWEIS
+
+
+def test_verlauf_loeschen(tmp_path):
+    from protokoll_ki.ablage_dienst import Ablage
+    a = Ablage(tmp_path / "z")
+    a.z.set("verlauf", [{"name": "x"}, {"name": "y"}])
+    assert a.verlauf_loeschen() == 2 and a.z.verlauf() == []
+    assert any("Verlauf gelöscht" in p["text"] for p in a.z.get("protokoll", []))
