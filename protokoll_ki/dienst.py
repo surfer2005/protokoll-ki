@@ -18,18 +18,21 @@ LEERLAUF_S = 10 * 60
 def menue_eintraege(stand: dict, dienst_an: bool, jetzt: float | None = None) -> list[tuple[str, str]]:
     """→ [(Aktion, Text)] — Aktion "" = nur Text, "-" = Trenner."""
     jetzt = jetzt or time.time()
-    raus = [("", "Protokoll KI · Ablage")]
     pausiert = (stand.get("pausiert_bis") or 0) > jetzt
+    n = int(stand.get("vorschlaege") or 0)
     if not dienst_an:
-        raus += [("", "Im Hintergrund aus – Eingänge werden nur beobachtet, solange das Fenster offen ist"), ("-", ""),
-                 ("einschalten", "Im Hintergrund laufen lassen"), ("-", "")]
+        raus = [("", "Protokoll KI · nur solange das Fenster offen ist"), ("-", ""),
+                ("einschalten", "Im Hintergrund laufen lassen (wie Hazel)"), ("-", "")]
     else:
+        # Kopf wie bei Hazel („Hazel is running“): sofort sichtbar, ob die Ablage arbeitet (Peter 19.12.)
         if pausiert:
-            raus.append(("", f"Pausiert bis {time.strftime('%H:%M', time.localtime(stand['pausiert_bis']))}"))
+            raus = [("", f"Protokoll KI ist pausiert bis {time.strftime('%H:%M', time.localtime(stand['pausiert_bis']))}")]
         else:
-            raus.append(("", f"Läuft · beobachtet {stand.get('eingaenge', 0)} Eingangsordner"))
-        raus += [("", f"{stand.get('vorschlaege', 0)} Vorschläge warten"), ("", f"Zuletzt abgelegt: {stand.get('zuletzt') or '–'}"), ("-", ""),
-                 ("ablage", "Ablage öffnen …"), ("scan", "Scannen …"), ("pause", "Fortsetzen" if pausiert else "Pausieren für 1 Stunde"), ("-", "")]
+            raus = [("", "Protokoll KI läuft im Hintergrund"), ("", f"beobachtet {stand.get('eingaenge', 0)} Eingangsordner")]
+        raus += [("-", ""),
+                 ("ablage", f"{n} {'Vorschlag wartet' if n == 1 else 'Vorschläge warten'} – ansehen …" if n else "Keine Vorschläge offen – Ablage öffnen …"),
+                 ("ablage", f"Zuletzt abgelegt: {stand.get('zuletzt') or '–'}"), ("-", ""),
+                 ("scan", "Scannen …"), ("pause", "Fortsetzen" if pausiert else "Pausieren für 1 Stunde"), ("-", "")]
     raus += [("chat", "Protokoll KI öffnen"), ("einst", "Einstellungen …")]
     if dienst_an:
         raus += [("-", ""), ("beenden", "Dienst bis zur nächsten Anmeldung beenden")]
@@ -48,20 +51,32 @@ def app_oeffnen(seite: str) -> None:
 
 
 def symbol_bild(n: int, an: bool):
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+    """Menüleisten-Symbol (Peter 19.12.: „man sieht nicht richtig, dass das läuft – bei Hazel hat man das schön“): ein Blatt mit Ecke
+    und Zeilen wie ein Protokoll. Läuft = gefülltes Blatt, aus/pausiert = nur Umriss; warten Vorschläge, ein Punkt oben rechts.
+    Immer als Vorlage (Maske) — macOS färbt es selbst passend zur hellen/dunklen Menüleiste, wie die Symbole von Hazel & Co."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
     pm = QPixmap(44, 44); pm.fill(Qt.transparent)
     p = QPainter(pm); p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QColor("#000000") if an else QColor("#888888"))
-    f = QFont(); f.setBold(True); f.setPointSize(22); p.setFont(f)
-    p.drawText(pm.rect(), Qt.AlignCenter, "P")
-    if an and n:
-        p.setBrush(QColor("#B3412F")); p.setPen(Qt.NoPen); p.drawEllipse(24, 0, 20, 20)
-        p.setPen(QColor("white")); f.setPointSize(10); p.setFont(f); p.drawText(24, 0, 20, 20, Qt.AlignCenter, str(min(n, 99)))
+    s = QColor(0, 0, 0)
+    blatt = QPainterPath()
+    blatt.moveTo(9, 5); blatt.lineTo(25, 5); blatt.lineTo(33, 13); blatt.lineTo(33, 39); blatt.lineTo(9, 39); blatt.closeSubpath()
+    if an:
+        p.fillPath(blatt, s)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)          # Zeilen und Ecke ausgespart
+        p.setPen(QPen(Qt.transparent, 2.6, Qt.SolidLine, Qt.RoundCap))
+        for y in (20, 26, 32):
+            p.drawLine(QPointF(14, y), QPointF(28 if y != 32 else 23, y))
+        p.drawLine(QPointF(25, 5), QPointF(25, 13)); p.drawLine(QPointF(25, 13), QPointF(33, 13))
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+    else:
+        p.setPen(QPen(s, 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)); p.drawPath(blatt)
+        p.drawLine(QPointF(25, 5), QPointF(25, 13)); p.drawLine(QPointF(25, 13), QPointF(33, 13))
+    if n:
+        p.setPen(Qt.NoPen); p.setBrush(s); p.drawEllipse(QRectF(31, 1, 12, 12))
     p.end()
     ic = QIcon(pm)
-    if not (an and n):
-        ic.setIsMask(True)                 # macOS färbt das Symbol passend zur Menüleiste (hell/dunkel)
+    ic.setIsMask(True)
     return ic
 
 
@@ -98,7 +113,8 @@ class Menueleiste:
         s = self.stand()
         an = self.dienst_an_fn() and not self.a.pausiert()
         self.tray.setIcon(symbol_bild(s["vorschlaege"], an))
-        self.tray.setToolTip(f"Protokoll KI · Ablage — {s['vorschlaege']} Vorschläge")
+        self.tray.setToolTip(("Protokoll KI läuft im Hintergrund" if an else "Protokoll KI · Ablage pausiert bzw. aus")
+                             + f" — {s['vorschlaege']} Vorschläge")
 
 
 def main_dienst() -> None:

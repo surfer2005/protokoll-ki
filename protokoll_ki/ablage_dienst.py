@@ -129,6 +129,14 @@ def cloud_platzhalter(p: Path) -> Path | None:
     return echt if echt.suffix.lower() in ab.DATEITYPEN and not echt.exists() else None
 
 
+class FehltFehler(FileNotFoundError):
+    """Die Datei eines Vorschlags liegt nicht mehr im Eingang (verschoben, gelöscht, von iCloud entfernt) — der Vorschlag ist damit
+    erledigt und wird entfernt (Peter 19.12.: Fehlermeldung beim Anklicken eines Vorschlags)."""
+
+    def __init__(self, name: str):
+        super().__init__(f"„{name}“ liegt nicht mehr im Eingang (verschoben oder gelöscht). Der Vorschlag ist entfernt.")
+
+
 def kennzeichen(p: Path) -> str:
     st = p.stat()
     return f"{st.st_size}:{int(st.st_mtime)}"
@@ -272,6 +280,9 @@ class Ablage:
                 vs["ziel"] = ziel.strip("/")
             if not vs.get("ziel"):
                 raise ValueError("Bitte zuerst einen Zielordner wählen.")
+            if not Path(vs["datei"]).exists():
+                self.z.set("vorschlaege", [x for x in vl if x["id"] != vid]); self.stand_schreiben()
+                raise FehltFehler(Path(vs["datei"]).name)
             ein = next((x for x in self.z.eingaenge() if x["id"] == vs.get("ein_id")), {"kopie": True})
             e = self.z.einstellung()
             h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), ein.get("kopie", True), self.z.o / "originale",
@@ -300,11 +311,19 @@ class Ablage:
             if vs is None:
                 raise KeyError(vid)
             quelle = Path(vs["datei"])
-            korb = papierkorb or (Path.home() / ".Trash" if (Path.home() / ".Trash").is_dir() else self.z.o / "papierkorb")
-            korb.mkdir(parents=True, exist_ok=True)
-            ziel = ab.frei(korb / quelle.name)
-            import shutil
-            shutil.move(str(quelle), str(ziel))
+            if not quelle.exists():
+                self.z.set("vorschlaege", [x for x in vl if x["id"] != vid]); self.stand_schreiben()
+                raise FehltFehler(quelle.name)
+            ziel = None
+            if papierkorb is None:
+                from . import macos
+                ziel = macos.in_papierkorb(quelle)            # wie der Finder; ohne Festplattenvollzugriff möglich
+            if ziel is None:
+                korb = papierkorb or self.z.o / "papierkorb"
+                korb.mkdir(parents=True, exist_ok=True)
+                ziel = ab.frei(korb / quelle.name)
+                import shutil
+                shutil.move(str(quelle), str(ziel))
             h = {"id": secrets.token_hex(6), "zeit": self.uhr().isoformat(timespec="seconds"), "datei": quelle.name, "quelle": str(quelle),
                  "ziel_pfad": str(ziel), "name": ziel.name, "ziel": "Papierkorb", "wie": f"Duplikat gelöscht von {wer or self.wer}",
                  "ein": vs.get("ein", ""), "kopie": False, "gesichert": "", "zurueck": False, "duplikat_geloescht": True,
@@ -313,6 +332,15 @@ class Ablage:
             self.z.set("vorschlaege", [x for x in vl if x["id"] != vid])
             self.stand_schreiben()
             return h
+
+    def vorschlaege_aufraeumen(self) -> int:
+        """Vorschläge, deren Datei nicht mehr im Eingang liegt (von Hand verschoben/gelöscht), still entfernen → Anzahl."""
+        with self.z.sperre():
+            vl = self.z.vorschlaege()
+            bleiben = [x for x in vl if Path(x.get("datei", "")).exists()]
+            if len(bleiben) != len(vl):
+                self.z.set("vorschlaege", bleiben); self.stand_schreiben()
+            return len(vl) - len(bleiben)
 
     def ueberspringen(self, vid: str) -> None:
         with self.z.sperre():

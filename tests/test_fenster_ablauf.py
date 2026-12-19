@@ -141,11 +141,12 @@ def test_menue_der_menueleiste():
     from protokoll_ki.dienst import menue_eintraege
     m = menue_eintraege({"eingaenge": 2, "vorschlaege": 4, "zuletzt": "x.pdf", "pausiert_bis": 0}, True)
     texte = [t for _a, t in m]
-    assert "Läuft · beobachtet 2 Eingangsordner" in texte and "4 Vorschläge warten" in texte and "Pausieren für 1 Stunde" in texte
+    assert "Protokoll KI läuft im Hintergrund" in texte and "beobachtet 2 Eingangsordner" in texte
+    assert ("ablage", "4 Vorschläge warten – ansehen …") in m and "Pausieren für 1 Stunde" in texte
     aus = [t for _a, t in menue_eintraege({}, False)]
-    assert "Im Hintergrund laufen lassen" in aus and "Protokoll KI öffnen" in aus
+    assert "Im Hintergrund laufen lassen (wie Hazel)" in aus and "Protokoll KI öffnen" in aus
     p = [t for _a, t in menue_eintraege({"pausiert_bis": 4_000_000_000}, True, jetzt=1_000)]
-    assert any(t.startswith("Pausiert bis") for t in p) and "Fortsetzen" in p
+    assert any(t.startswith("Protokoll KI ist pausiert bis") for t in p) and "Fortsetzen" in p
 
 
 def test_hintergrunddienst_launchagent(tmp_path):

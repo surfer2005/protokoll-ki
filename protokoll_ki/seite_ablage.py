@@ -121,6 +121,7 @@ class AblageSeite(QWidget):
                     x = it.layout().takeAt(0).widget()
                     if x:
                         x.deleteLater()
+        self.a.vorschlaege_aufraeumen()
         vl = self.a.z.vorschlaege()
         self.reiter.setTabText(0, f"Vorschläge ({len(vl)})" if vl else "Vorschläge")
         if self.regel_vorschlag:
@@ -190,8 +191,10 @@ class AblageSeite(QWidget):
     def _ablegen(self, x, ziel):
         try:
             _h, regel = self.a.ablegen(x["id"], ziel=ziel if ziel is not None else None, wer=self.wer)
-        except (OSError, ValueError, KeyError) as ex:
-            QMessageBox.warning(self, "Ablegen", str(ex)); return
+        except KeyError:
+            self.auffrischen(); return                     # schon erledigt (z. B. vom Hintergrund)
+        except Exception as ex:  # noqa: BLE001 — nie abstürzen, immer verständlich melden
+            QMessageBox.warning(self, "Ablegen", str(ex)); self.auffrischen(); return
         self.edit = None
         self.regel_vorschlag = regel
         self.auffrischen()
@@ -202,8 +205,10 @@ class AblageSeite(QWidget):
             return
         try:
             self.a.duplikat_loeschen(x["id"], wer=self.wer)
-        except (OSError, KeyError) as ex:
-            QMessageBox.warning(self, "Duplikat löschen", str(ex)); return
+        except KeyError:
+            pass
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.warning(self, "Duplikat löschen", str(ex))
         self.auffrischen()
 
     def _alle(self):
@@ -231,7 +236,7 @@ class AblageSeite(QWidget):
     def _zurueck(self, h):
         try:
             self.a.zurueck(h["id"])
-        except (OSError, KeyError) as ex:
+        except Exception as ex:  # noqa: BLE001
             QMessageBox.warning(self, "Rückgängig", f"Ging nicht: {ex}")
         self.auffrischen()
 

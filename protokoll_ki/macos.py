@@ -274,3 +274,15 @@ def cloud_laden(pfad: Path) -> bool:
         return subprocess.run(["/usr/bin/brctl", "download", str(pfad)], capture_output=True, timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def in_papierkorb(pfad: Path) -> Path | None:
+    """Datei in den Papierkorb über die Schnittstelle von macOS (wie der Finder) → Pfad im Papierkorb. Ein direktes Verschieben nach
+    ~/.Trash verweigert macOS ohne „Festplattenvollzugriff“ (Peter 19.12.: Fehlermeldung bei den Vorschlägen). None = nicht am Mac."""
+    if not IST_MAC:
+        return None
+    from Foundation import NSFileManager, NSURL
+    ok, ziel, err = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(NSURL.fileURLWithPath_(str(pfad)), None, None)
+    if not ok:
+        raise OSError(str(err.localizedDescription()) if err else "Papierkorb nicht möglich")
+    return Path(str(ziel.path())) if ziel else None
