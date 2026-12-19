@@ -245,7 +245,7 @@ class ChatFenster(QWidget):
         self.feld = QFrame(); self.feld.setObjectName("feld")
         zeile = QHBoxLayout(self.feld); zeile.setContentsMargins(8, 5, 6, 5); zeile.setSpacing(6)
         self.plus = rund("+", "Bild oder PDF anhängen"); self.plus.clicked.connect(self.anhang_waehlen)
-        self.eingabe = Eingabe(); self.eingabe.setPlaceholderText("Nachricht … z. B. „Erstell mir daraus ein Besprechungsprotokoll“  ↵ zum Senden, ⇧↵ neue Zeile")
+        self.eingabe = Eingabe(); self.eingabe.setPlaceholderText("Nachricht … z. B. „Mach ein Protokoll daraus“  (↵ senden, ⇧↵ neue Zeile)")
         self.eingabe.setFrameShape(QFrame.NoFrame); self.eingabe.senden.connect(self.senden)
         self.eingabe.textChanged.connect(self.hoehe_anpassen)
         self.aufnahme_text = QLabel(""); self.aufnahme_text.hide()
