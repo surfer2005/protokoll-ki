@@ -18,7 +18,6 @@ from .seite_protokolle import karte, leise
 
 
 class AblageSeite(QWidget):
-    zum_scannen = Signal()
     eingaenge_geaendert = Signal()
     _versprochen = Signal(str, str)          # (Pfad, Fehler) — aus Mail/Outlook gezogene Mail, aus dem Faden von macOS
 
@@ -40,7 +39,6 @@ class AblageSeite(QWidget):
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0)
         kopf = QHBoxLayout()
         self.kurz = leise(""); self.kurz.setWordWrap(True); kopf.addWidget(self.kurz, 1)
-        s = QPushButton("Scannen …"); s.clicked.connect(self.zum_scannen.emit); kopf.addWidget(s)
 
         v.addLayout(kopf)
         self.reiter = QTabWidget(); v.addWidget(self.reiter, 1)
@@ -372,7 +370,7 @@ class AblageSeite(QWidget):
         if ar and time.time() - ar.get("seit", 0) < 600:
             was = f"liest gerade: {ar['datei']}" if ar.get("datei") else f"sieht gerade durch: {ar.get('eingang', '')}"
             jetzt = f"<span style='color:#1F6E5C'><b>⟳ {was}</b></span> · "
-        self.kurz.setText(jetzt + (" · ".join(teile) if teile else "Noch kein Eingangsordner – unter „Eingangsordner …“ anlegen."))
+        self.kurz.setText(jetzt + (" · ".join(teile) if teile else "Noch kein Eingangsordner – unter Einstellungen → Ablage anlegen."))
 
     # ---------- Fristen ----------
     def _fristen_zeigen(self):

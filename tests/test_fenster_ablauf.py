@@ -56,7 +56,7 @@ def warten(app, bed, s=5.0):
 def test_seiten_wie_im_dummy(fenster):
     f, app = fenster
     r = f.centralWidget()
-    assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Neues Protokoll", "Vorlagen", "Namen", "So geht's",
+    assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Protokoll", "Vorlagen", "Namen", "So geht's",
                                                         "Einstellungen"]
     assert [f.einst.reiter.tabText(i).replace("&&", "&") for i in range(f.einst.reiter.count())] == [
         "Protokolle", "Chat & Stimme", "Browser-Zugang", "Ablage", "Allgemein"]
@@ -226,3 +226,35 @@ def test_ablegeflaeche_in_der_seitenleiste(fenster, tmp_path):
     ok = warten(app, lambda: len(f.ablage.z.verlauf()) + len(f.ablage.z.vorschlaege()) >= vorher + 2, 15)
     assert ok, (f.ablage.z.get("protokoll", [])[:6], f.ablage.z.eingaenge())
     assert eml.exists()                                                     # Original bleibt, wo es war
+
+
+def test_neues_protokoll_nur_im_chat_und_tondatei(fenster, tmp_path):
+    """0.1.10 (Peter 19.12.): „Neues Protokoll“ steht nicht mehr in der Seitenleiste, ein geöffnetes Protokoll zeigt nur „Entwurf prüfen ·
+    Freigegeben“; eine Tonaufnahme auf der Ablegefläche wird abgeschrieben und landet im Chat."""
+    import array
+    import math
+    import wave
+    from PySide6.QtCore import QMimeData, QUrl
+    f, app = fenster
+    l, z, _s = f.haupt._seiten[f.seiten["neu"]]
+    assert l.item(z).isHidden()
+    assert [c.isVisibleTo(f.neu) for c in f.neu.schritt_chips] == [False, False, True, True]
+    f.liste.neu.emit(); app.processEvents()
+    assert f.haupt.stapel.currentIndex() == f.seiten["chat"]
+
+    class H:
+        def hoeren_datei(self, pfad, sprache="de", fortschritt=lambda t: None):
+            return "Wir haben den Steg 3 begangen. Frank kümmert sich um die Leiter."
+    f.chat.hoerer_holen = lambda: H()
+    ton = tmp_path / "Begehung.wav"
+    with wave.open(str(ton), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(array.array("h", (int(3000 * math.sin(i / 9)) for i in range(16000 * 2))).tobytes())
+    f.zeigen("ablage"); app.processEvents()
+    mime = QMimeData(); mime.setUrls([QUrl.fromLocalFile(str(ton))])
+    vorher = len(f.chat.nachrichten)
+    f.ablegeflaeche.ablegen(mime)
+    assert f.haupt.stapel.currentIndex() == f.seiten["chat"]
+    assert warten(app, lambda: len(f.chat.nachrichten) > vorher, 10)
+    n = [x for x in f.chat.nachrichten if x.get("abschrift")][-1]
+    assert "Steg 3" in n["content"] and n["quelle"] == "Tondatei" and ton.exists()

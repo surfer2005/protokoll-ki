@@ -24,9 +24,9 @@ from .seite_einstellungen import rollen
 from .einrichtung import so_gehts_seite
 from .werkbank import Werkbank
 
-NAV = {"de": {"chat": "Chat", "liste": "Protokolle", "ablage": "Ablage", "scan": "Scannen", "neu": "Neues Protokoll", "vorlagen": "Vorlagen",
+NAV = {"de": {"chat": "Chat", "liste": "Protokolle", "ablage": "Ablage", "scan": "Scannen", "neu": "Protokoll", "vorlagen": "Vorlagen",
               "namen": "Namen", "hilfe": "So geht's", "einstellungen": "Einstellungen"},
-       "en": {"chat": "Chat", "liste": "Minutes", "ablage": "Filing", "scan": "Scan", "neu": "New minutes", "vorlagen": "Templates",
+       "en": {"chat": "Chat", "liste": "Minutes", "ablage": "Filing", "scan": "Scan", "neu": "Minutes", "vorlagen": "Templates",
               "namen": "Names", "hilfe": "How to", "einstellungen": "Settings"}}
 SYMBOL = {"chat": "chat", "liste": "protokoll", "ablage": "ablage", "scan": "scannen", "neu": "neu", "vorlagen": "vorlage", "namen": "namen",
           "hilfe": "hilfe", "einstellungen": "einstellungen"}
@@ -188,6 +188,9 @@ class Fenster(QMainWindow):
                               ("einstellungen", seite(n["einstellungen"], "", self.einst, rollen=False, breite=1000), True)):
             self.seiten[key] = self.haupt.addTab(w, n[key], SYMBOL[key], unten=unten)
         self.haupt.zusatz(self.chat.liste)
+        # „Neues Protokoll“ (Formular) gibt es nicht mehr als Menüpunkt (0.1.10, Peter 19.12.: „versteht mein Chef gar nicht“) — ein Protokoll
+        # entsteht im Chat; die Seite dient nur noch zum Prüfen und Freigeben eines geöffneten Protokolls
+        _l, _z, _s = self.haupt._seiten[self.seiten["neu"]]; _l.item(_z).setHidden(True); self.haupt.nav_hoehe()
         # Chat in der Seitenleiste angeklickt → immer zur Seite „Chat“ springen, egal wo man gerade ist (Peter 17.12.)
         self.chat.liste.oeffnen.connect(lambda _gid: self.zeigen("chat")); self.chat.liste.neu.connect(lambda: self.zeigen("chat"))
         self.haupt.modus_gewaehlt.connect(self.aussehen)
@@ -197,10 +200,9 @@ class Fenster(QMainWindow):
         self.chat.entwurf_oeffnen.connect(lambda pid: (self.neu.herkunft_setzen("chat"), self.neu.oeffnen(pid), self.zeigen("neu")))
         self.chat.versand_oeffnen.connect(lambda pid, weg: (self.neu.herkunft_setzen("chat"), self.neu.oeffnen(pid, weg), self.zeigen("neu")))
         self.liste.oeffnen.connect(lambda pid: (self.neu.herkunft_setzen(None), self.neu.oeffnen(pid), self.zeigen("neu")))
-        self.liste.neu.connect(lambda: (self.neu.herkunft_setzen(None), self.neu.neu(), self.zeigen("neu")))
+        self.liste.neu.connect(lambda: self.zeigen("chat"))                 # „Neues Protokoll“ → im Chat (0.1.10)
         self.neu.zum_chat.connect(lambda: (self.neu.herkunft_setzen(None), self.zeigen("chat")))
         self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
-        self.ablage_seite.zum_scannen.connect(lambda: self.zeigen("scan"))
         i_abl = self.einst.reiter.insertTab(self.einst.reiter.count() - 1, rollen(self.ablage_seite.einrichtung), "Ablage")   # vor „Allgemein“
         self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
         self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(2)))
@@ -214,7 +216,7 @@ class Fenster(QMainWindow):
         # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage; dazu die Fläche in der Seitenleiste (0.1.9, Peter 19.12.)
         self.setAcceptDrops(True)
         from .ablegeflaeche import AblegeFlaeche
-        self.ablegeflaeche = AblegeFlaeche(lambda mime: (self.zeigen("ablage"), self.ablage_seite.hineinziehen(mime))[1])
+        self.ablegeflaeche = AblegeFlaeche(self.ablegen)
         self.haupt.unten_zusatz(self.ablegeflaeche)
         # Einrichtung beim ersten Start (0.1.8): noch kein Eingangsordner und nicht „Später“ gewählt
         if QApplication.platformName() != "offscreen" and not self.ablage.z.eingaenge() and not self.cfg.get("einrichtung_spaeter"):
@@ -237,7 +239,18 @@ class Fenster(QMainWindow):
         e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.zeigen("ablage"); self.ablage_seite.hineinziehen(e.mimeData())
+        self.ablegen(e.mimeData())
+
+    def ablegen(self, mime) -> None:
+        """Hineingezogen (Seitenleiste oder Fenster): Tondateien → Chat (Abschrift, dann „Protokoll erstellen“, 0.1.10), alles andere → Ablage."""
+        from pathlib import Path
+        ton = [Path(u.toLocalFile()) for u in (mime.urls() if mime.hasUrls() else [])
+               if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in self.chat.TONDATEIEN]
+        if ton:
+            self.zeigen("chat")
+            self.chat.tondatei_abschreiben(ton[0])
+            return
+        self.zeigen("ablage"); self.ablage_seite.hineinziehen(mime)
 
     def zeigen(self, key: str):
         self.haupt.setCurrentIndex(self.seiten[key])
@@ -354,6 +367,16 @@ class Fenster(QMainWindow):
 
 
 def main():
+    if "--bilder" in sys.argv:                     # Bau-Prüfung (0.1.10): jede Seite als Bild, hell und dunkel
+        i = sys.argv.index("--bilder")
+        ziel = sys.argv[i + 1] if i + 1 < len(sys.argv) else "bilder"
+        app = QApplication(sys.argv[:1])
+        f = Fenster(); f.resize(1440, 900); f.show()
+        from .bilder import alle
+        from pathlib import Path as _P
+        QTimer.singleShot(1500, lambda: (print("Bilder:", len(alle(app, f, _P(ziel)))), f.beenden()))
+        app.exec()
+        return
     if "--update-pruefen" in sys.argv:             # Bau-Prüfung (Peter 19.12.): erreicht „Nach neuer Version suchen“ GitHub in der FERTIGEN App?
         from .aktualisieren import neueste
         print("Update-Prüfung: ok", neueste()["version"])

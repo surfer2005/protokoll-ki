@@ -83,3 +83,6 @@ Austausch: `DRITTANBIETER.md`, Lizenztexte in `LIZENZEN/` (in der App unter `Con
   File-Promise von macOS, Dateien aus dem Finder); „Markierte Mail ablegen“ (AppleScript) entfernt. Diktat-Hinweis F5, Arten brechen um,
   Protokoll ohne „nichts Neues“, Knopf „Eingangsordner …“ nur noch in den Einstellungen. Webseite: Diktieren mit dem Gerät (iPhone: 🎤 der
   Tastatur, Windows: Windows-Taste + H, Mac: 🎤-Taste F5) + eigenes Mikrofon als „genau“.
+- **0.1.10:** „Neues Protokoll“ nicht mehr in der Seitenleiste — ein Protokoll entsteht im Chat (aufnehmen, erzählen oder Tonaufnahme auf die
+  Fläche in der Seitenleiste ziehen → Abschrift im Chat → „Protokoll erstellen“); ein geöffnetes Protokoll zeigt nur „Entwurf prüfen · Freigegeben“.
+  Knopf „Scannen …“ auf der Ablage-Seite entfernt (steht in der Seitenleiste).

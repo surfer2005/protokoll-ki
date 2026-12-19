@@ -49,7 +49,8 @@ class ProtokollListe(QWidget):
         z = QHBoxLayout()
         self.suche = QLineEdit(); self.suche.setPlaceholderText("Suchen …"); self.suche.setMaximumWidth(320)
         self.suche.textChanged.connect(self.zeichnen)
-        b = QPushButton("+ Neues Protokoll"); primaer(b); b.clicked.connect(self.neu.emit)
+        b = QPushButton("+ Neues Protokoll im Chat"); primaer(b); b.clicked.connect(self.neu.emit)
+        b.setToolTip("Im Chat aufnehmen (● Aufnehmen), erzählen oder eine Tondatei in die Seitenleiste ziehen – dann „Protokoll erstellen“.")
         z.addWidget(self.suche); z.addWidget(b); z.addStretch(); v.addLayout(z)
         self.ort = leise(""); v.addWidget(self.ort)
         self.tab = QTableWidget(0, 5); self.tab.setHorizontalHeaderLabels(["Datum", "Titel", "Vorlage", "Stand", "Datei"])
@@ -383,7 +384,8 @@ class NeuesProtokoll(QWidget):
         zr = QHBoxLayout(); zr.addWidget(self.zurueck); zr.addStretch(); v.addLayout(zr)
         self.stepper = QHBoxLayout(); self.stepper.setSpacing(6); self.schritt_chips = []
         for i, s_ in enumerate(SCHRITTE, 1):
-            c = QLabel(f"{i} · {s_}"); c.setProperty("chip", "true"); self.schritt_chips.append(c); self.stepper.addWidget(c)
+            c = QLabel(s_ if i > 2 else f"{i} · {s_}"); c.setProperty("chip", "true"); self.schritt_chips.append(c); self.stepper.addWidget(c)
+            c.setVisible(i > 2)     # 0.1.10: ein Protokoll entsteht im Chat — hier nur noch „Entwurf prüfen“ und „Freigegeben“
         self.stepper.addStretch(); v.addLayout(self.stepper)
         self.stapel = QStackedWidget(); v.addWidget(self.stapel, 1)
         self._schritt1(); self._schritt2(); self._schritt3()

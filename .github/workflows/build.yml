@@ -68,6 +68,17 @@ jobs:
           grep -q "Start-Prüfung: ok" start.log
           "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --update-pruefen | tee update.log
           grep -q "Update-Prüfung: ok" update.log
+      - name: Bilder jeder Seite (hell und dunkel)
+        env:
+          PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-bilder
+          PROTOKOLL_KI_HEIM: ${{ runner.temp }}/heim-bilder
+        run: |
+          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --bilder bilder | tee bilder.log
+          ls bilder | head -80
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bilder
+          path: bilder
       - name: Pakete (ZIP und DMG)
         run: |
           ditto -c -k --keepParent "dist/Protokoll KI.app" "Protokoll-KI-macOS-${VERSION}.zip"

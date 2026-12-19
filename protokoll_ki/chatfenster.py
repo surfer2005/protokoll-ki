@@ -48,6 +48,7 @@ class ChatBote(QObject):
     hinweis = Signal(str)
     titel = Signal(str, str)         # Gesprächs-ID, Titel von der KI
     tokens = Signal(int, int, float)  # Tokens hinein, heraus, Sekunden (Aktivität)
+    abschrift = Signal(str, str, str, str)   # Tondatei (0.1.10): Text, Dauer, Quelle, Fehler — wie die Aufnahme-Karte
 
 
 class Eingabe(QPlainTextEdit):
@@ -231,6 +232,7 @@ class ChatFenster(QWidget):
         from .aufnahme_ui import AufnahmeKarte
         self.aufnahme_karte = AufnahmeKarte(nur_mikro_und_mac=True); self.aufnahme_karte.hide()
         self.aufnahme_karte.gestartet.connect(self._aufnahme_laeuft); self.aufnahme_karte.fertig.connect(self._abschrift_fertig)
+        self.bote.abschrift.connect(self._abschrift_fertig)
         self.aufnahme_karte.abgebrochen.connect(lambda: (self.aufnahme_karte.hide(), self.aufn_knopf.setEnabled(True)))
         lay.addWidget(self.aufnahme_karte)
         from .ui_gemeinsam import Fliesszeile
@@ -999,6 +1001,34 @@ class ChatFenster(QWidget):
 
     def _aufnahme_laeuft(self):
         self.hinweis.setText("")
+
+    TONDATEIEN = (".m4a", ".mp3", ".wav", ".aac", ".caf")
+
+    def tondatei_abschreiben(self, pfad) -> None:
+        """Tondatei (0.1.10, Peter 19.12.: über die Fläche in der Seitenleiste) → Whisper → Abschrift im Chat, danach „Protokoll erstellen“.
+        Gleicher Weg wie die Aufnahme: umwandeln (afconvert), abschreiben, Ton danach löschen (das Original bleibt, wo es war)."""
+        import threading
+        import wave
+        from pathlib import Path
+        from .aufnahme import QUELLEN, dauer_text as dt, tondatei_wav
+        pfad = Path(pfad)
+        if self.werkbank is None or not self.hoerer_holen:
+            self.hinweis.setText("Abschreiben geht hier nicht (Whisper ist nicht eingerichtet)."); return
+        self.aufn_knopf.setEnabled(False)
+        self.hinweis.setText(f"„{pfad.name}“ wird umgewandelt und abgeschrieben (Whisper, auf diesem Mac) …")
+
+        def los():
+            from .abschrift import abschreiben
+            try:
+                ordner = Path(self.werkbank.ordner) / "aufnahmen"; ordner.mkdir(parents=True, exist_ok=True)
+                wav = tondatei_wav(pfad, ordner / (pfad.stem + ".wav"))
+                with wave.open(str(wav), "rb") as w:
+                    sek = w.getnframes() / max(1, w.getframerate())
+                text = abschreiben(wav, self.hoerer_holen().hoeren_datei, "de", lambda t: self.bote.hinweis.emit(t))
+                self.bote.abschrift.emit(text, dt(sek), QUELLEN["datei"], "" if text.strip() else "In der Tondatei wurde keine Sprache erkannt.")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.abschrift.emit("", "", "", f"Tondatei: {ex}")
+        threading.Thread(target=los, daemon=True).start()
 
     def _abschrift_fertig(self, text: str, dauer: str, quelle: str, fehler: str):
         self.aufnahme_karte.hide(); self.aufn_knopf.setEnabled(True)

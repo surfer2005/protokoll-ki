@@ -13,11 +13,11 @@ class AblegeFlaeche(QFrame):
         self.ablegen = ablegen
         self.setAcceptDrops(True); self.setObjectName("ablegeflaeche")
         v = QVBoxLayout(self); v.setContentsMargins(10, 12, 10, 12); v.setSpacing(2)
-        t = QLabel("Mail oder Datei\nhierher ziehen"); t.setAlignment(Qt.AlignCenter); t.setStyleSheet("font-weight: 600;")
-        u = QLabel("wird abgelegt"); u.setAlignment(Qt.AlignCenter)
+        t = QLabel("Hierher ziehen"); t.setAlignment(Qt.AlignCenter); t.setStyleSheet("font-weight: 600;")
+        u = QLabel("Mail, Datei oder Tonaufnahme"); u.setAlignment(Qt.AlignCenter); u.setWordWrap(True)   # schmale Leiste: umbrechen
         v.addWidget(t); v.addWidget(u)
-        self.setToolTip("Mails aus Apple Mail oder Outlook und Dateien aus dem Finder hierher ziehen — die App macht aus der Mail ein PDF, "
-                        "legt jeden Anhang einzeln ab und sortiert alles in die Ablage.")
+        self.setToolTip("Mails aus Apple Mail oder Outlook und Dateien aus dem Finder → Ablage (Mail als PDF, jeder Anhang einzeln). "
+                        "Tonaufnahme (.m4a, .mp3, .wav …) → wird abgeschrieben und erscheint im Chat, dann „Protokoll erstellen“.")
         self._stil(False)
 
     def _stil(self, aktiv: bool) -> None:
