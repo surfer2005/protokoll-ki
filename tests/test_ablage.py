@@ -153,3 +153,17 @@ def test_eingang_vorgaben():
     assert e["auto"] is False and e["kopie"] is True and e["wann"] == "sofort"
     with pytest.raises(ValueError):
         neuer_eingang("", "x")
+
+
+def test_neue_arten_haben_ordner_auch_mit_alter_einstellung():
+    """0.1.7 (Peter 19.12.): Protokoll, Versicherung, Steuer, Personal, Arzt … — eine vor 0.1.7 gespeicherte Ordnerliste kennt sie nicht,
+    trotzdem landen sie im richtigen Ordner statt unter Sonstiges."""
+    from datetime import datetime
+    from protokoll_ki import ablage as ab
+    alt = {k: v for k, v in ab.ART_ORDNER.items() if k in ("Rechnung", "Brief", "Sonstiges")}
+    for art, erwartet in (("Protokoll", "Protokolle/2026"), ("Versicherung", "Versicherungen/Allianz/2026"), ("Steuer", "Steuer/2026"),
+                          ("Personal", "Personal/2026"), ("Arzt", "Arzt/2026")):
+        erk = {"art": art, "absender": "Allianz", "datum": "10.12.2026", "nummer": "", "betrag": "", "sicher": 95}
+        vs = ab.entscheiden("/x/a.pdf", erk, [], {"auto": True}, ab.MUSTER, "", alt, datetime(2026, 12, 19))
+        assert vs["ziel"] == erwartet, (art, vs["ziel"])
+    assert "Protokoll" in ab.ARTEN and "Besprechungsprotokoll" in ab.ART_HINWEIS

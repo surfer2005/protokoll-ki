@@ -20,7 +20,14 @@ from pathlib import Path
 
 SCHWELLE = 80                       # ab dieser Sicherheit legt ein automatischer Eingang selbst ab
 REGEL_SICHER = 99
-ARTEN = ["Rechnung", "Gutschrift", "Lieferschein", "Angebot", "Auftrag", "Vertrag", "Brief", "Quittung", "Foto", "Sonstiges"]
+ARTEN = ["Rechnung", "Gutschrift", "Mahnung", "Lieferschein", "Angebot", "Auftrag", "Vertrag", "Versicherung", "Bescheid", "Steuer",
+         "Kontoauszug", "Personal", "Arzt", "Protokoll", "Bericht", "Präsentation", "Brief", "Quittung", "Foto", "Sonstiges"]
+# Woran die KI die Arten unterscheidet (0.1.7, Peter 19.12.: Besprechungsprotokolle landeten nicht sauber, Versicherung in drei Ordnern)
+ART_HINWEIS = ("Protokoll = Besprechungsprotokoll, Telefonnotiz, Gesprächs-/Aktennotiz, Mail-Notiz. Versicherung = alles einer Versicherung "
+               "(Police, Beitrag, Schaden, Schreiben). Steuer = Finanzamt, Steuerbescheid, Steuererklärung, Steuerberater. Bescheid = übrige "
+               "Behörden (Genehmigung, Gebühren, Amt). Mahnung = Zahlungserinnerung/Mahnung. Kontoauszug = Bank, Kreditkarte. Personal = "
+               "Arbeitsvertrag, Lohn/Gehalt, Bewerbung, Zeugnis, Krankmeldung eines Mitarbeiters. Arzt = Arztbrief, Befund, Rezept, "
+               "Arztrechnung. Bericht = Gutachten, Prüfbericht, Auswertung. Präsentation = Folien, Sitzungsunterlagen.")
 DATEITYPEN = (".pdf", ".jpg", ".jpeg", ".png", ".heic",              # 0.1.3: dazu Office, Mac (iWork) und Text — s. dokumente_lesen.py
               ".xlsx", ".xlsm", ".xls", ".docx", ".doc", ".rtf", ".odt", ".pages", ".numbers", ".key", ".csv", ".txt",
               ".tif", ".tiff", ".webp", ".gif", ".bmp", ".xml", ".eml", ".msg", ".pptx", ".ppt", ".ods", ".odp", ".html", ".htm", ".md")
@@ -31,7 +38,11 @@ BAUSTEINE = ("Datum", "Absender", "Art", "Nummer", "Betrag", "Jahr", "Monat")
 ART_ORDNER = {"Rechnung": "Rechnungen/{Jahr}/{Absender}", "Gutschrift": "Rechnungen/{Jahr}/{Absender}",
               "Lieferschein": "Lieferscheine/{Jahr}-{Monat}", "Angebot": "Angebote/{Jahr}", "Auftrag": "Aufträge/{Jahr}",
               "Vertrag": "Verträge/{Absender}", "Brief": "Briefe/{Jahr}", "Quittung": "Belege/{Jahr}-{Monat}",
-              "Foto": "Fotos/{Jahr}-{Monat}", "Sonstiges": "Sonstiges"}
+              "Foto": "Fotos/{Jahr}-{Monat}", "Sonstiges": "Sonstiges",
+              "Mahnung": "Rechnungen/{Jahr}/{Absender}", "Versicherung": "Versicherungen/{Absender}/{Jahr}",
+              "Bescheid": "Bescheide/{Jahr}/{Absender}", "Steuer": "Steuer/{Jahr}", "Kontoauszug": "Bank/{Jahr}-{Monat}",
+              "Personal": "Personal/{Jahr}", "Arzt": "Arzt/{Jahr}", "Protokoll": "Protokolle/{Jahr}", "Bericht": "Berichte/{Jahr}",
+              "Präsentation": "Präsentationen/{Jahr}"}
 NACHT_VON, NACHT_BIS = uhrzeit(22, 0), uhrzeit(6, 0)
 
 
@@ -173,7 +184,8 @@ def entscheiden(datei: str, erk: dict, regeln: list[dict], eingang: dict, muster
     ziel = ""
     art = erk.get("art")
     if bekannt(art):
-        ziel = ziel_fuellen((art_ordner or ART_ORDNER).get(art, ART_ORDNER["Sonstiges"]), erk, heute)
+        ordner = {**ART_ORDNER, **(art_ordner or {})}            # gespeicherte Einstellung ergänzt um neue Arten (0.1.7)
+        ziel = ziel_fuellen(ordner.get(art, ART_ORDNER["Sonstiges"]), erk, heute)
     if erk.get("ziel"):                                  # die KI hat einen vorhandenen Ordner genannt
         ziel = str(erk["ziel"]).strip("/")
     if not bekannt(art):

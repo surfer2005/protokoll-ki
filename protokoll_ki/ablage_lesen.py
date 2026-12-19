@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from .ablage import ARTEN, BILDER
+from .ablage import ART_HINWEIS, ARTEN, BILDER
 from .entwurf import json_finden
 
 MAX_TEXT = 6000
@@ -115,7 +115,7 @@ def anweisung(ordner: list[str]) -> str:
     return ("Du ordnest eingescannte Dokumente. Gib NUR JSON zurück: "
             '{"art": "…", "absender": "…", "datum": "TT.MM.JJJJ", "nummer": "…", "betrag": "1.234,56 €", "sicher": 0-100, '
             '"wie": "kurze Begründung", "ziel": "vorhandener Unterordner oder leer"}. '
-            f"art ist genau eines von: {', '.join(ARTEN)}. absender = Firma/Person, von der das Dokument kommt (nicht der Empfänger). "
+            f"art ist genau eines von: {', '.join(ARTEN)}. {ART_HINWEIS} absender = Firma/Person, von der das Dokument kommt (nicht der Empfänger). "
             "Was nicht sicher lesbar ist, als \"?\" angeben; nichts erfinden. sicher = wie sicher du dir bei art, absender und datum "
             f"bist (Handschrift/kaum lesbar → unter 60). Vorhandene Unterordner der Ablage: {vorhanden}.")
 
