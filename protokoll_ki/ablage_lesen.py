@@ -114,7 +114,9 @@ def anweisung(ordner: list[str]) -> str:
     vorhanden = ", ".join(ordner[:60]) or "keine"
     return ("Du ordnest eingescannte Dokumente. Gib NUR JSON zurück: "
             '{"art": "…", "absender": "…", "datum": "TT.MM.JJJJ", "nummer": "…", "betrag": "1.234,56 €", "sicher": 0-100, '
-            '"wie": "kurze Begründung", "ziel": "vorhandener Unterordner oder leer"}. '
+            '"wie": "kurze Begründung", "ziel": "vorhandener Unterordner oder leer", "frist": "TT.MM.JJJJ oder leer"}. '
+            "frist = Datum, bis zu dem etwas zu tun ist (Zahlungsziel, fällig am, Einspruchs-/Widerspruchsfrist, Abgabe bis) — nur wenn es "
+            "im Text steht, sonst leer. "
             f"art ist genau eines von: {', '.join(ARTEN)}. {ART_HINWEIS} absender = Firma/Person, von der das Dokument kommt (nicht der Empfänger). "
             "Was nicht sicher lesbar ist, als \"?\" angeben; nichts erfinden. sicher = wie sicher du dir bei art, absender und datum "
             f"bist (Handschrift/kaum lesbar → unter 60). Vorhandene Unterordner der Ablage: {vorhanden}.")
@@ -138,7 +140,26 @@ def ki_erkennen(text: str, json_fragen, ordner: list[str]) -> dict:
         ziel = ""                      # nur vorhandene Ordner — sonst gilt die Vorgabe je Art
     return {"art": art, "absender": str(d.get("absender") or "?").strip(), "datum": str(d.get("datum") or "?").strip(),
             "nummer": str(d.get("nummer") or "").strip().strip("?"), "betrag": str(d.get("betrag") or "").strip().strip("?"),
-            "sicher": sicher, "wie": "KI: " + str(d.get("wie") or "Inhalt gelesen")[:140], "ziel": ziel}
+            "sicher": sicher, "wie": "KI: " + str(d.get("wie") or "Inhalt gelesen")[:140], "ziel": ziel,
+            "frist": frist_datum(d.get("frist"))}
+
+
+def frist_datum(roh) -> str:
+    """„TT.MM.JJJJ“ (auch T.M.JJ, JJJJ-MM-TT) → „TT.MM.JJJJ“, sonst „“."""
+    import re as _re
+    from datetime import date
+    t = str(roh or "").strip()
+    m = _re.fullmatch(r"(\d{1,2})\.(\d{1,2})\.(\d{2,4})", t) or None
+    try:
+        if m:
+            j = int(m.group(3)); j += 2000 if j < 100 else 0
+            return date(j, int(m.group(2)), int(m.group(1))).strftime("%d.%m.%Y")
+        m = _re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", t)
+        if m:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3))).strftime("%d.%m.%Y")
+    except ValueError:
+        return ""
+    return ""
 
 
 def unterordner(basis: Path, tiefe: int = 3, grenze: int = 200) -> list[str]:

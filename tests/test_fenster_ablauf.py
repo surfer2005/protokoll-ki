@@ -56,7 +56,7 @@ def warten(app, bed, s=5.0):
 def test_seiten_wie_im_dummy(fenster):
     f, app = fenster
     r = f.centralWidget()
-    assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Neues Protokoll", "Vorlagen", "Namen",
+    assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Neues Protokoll", "Vorlagen", "Namen", "So geht's",
                                                         "Einstellungen"]
     assert [f.einst.reiter.tabText(i).replace("&&", "&") for i in range(f.einst.reiter.count())] == [
         "Protokolle", "Chat & Stimme", "Browser-Zugang", "Ablage", "Allgemein"]
@@ -161,3 +161,36 @@ def test_hintergrunddienst_launchagent(tmp_path):
     assert autostart.dienst_an(tmp_path) and not autostart.ist_an(tmp_path)          # getrennt vom Fenster-Autostart
     autostart.dienst_setzen(False, heim=tmp_path, starten=lambda an, d: aufrufe.append(an))
     assert not autostart.dienst_an(tmp_path) and aufrufe == [True, False]
+
+
+def test_einrichtung_hineinziehen_fristen_hilfe(fenster, tmp_path):
+    """0.1.8: Einrichtung beim ersten Start, Datei ins Fenster ziehen → abgelegt, Reiter Fristen, Seite So geht's."""
+    import json
+    from PySide6.QtCore import QUrl
+    from protokoll_ki.einrichtung import ErsteEinrichtung, anwenden
+    from test_ablage import _pdf_mit_text
+    f, app = fenster
+    d = ErsteEinrichtung(f); d.ein.setText(str(tmp_path / "Post")); d.ziel.setText(str(tmp_path / "Ablage"))
+    gesetzt = []
+    anwenden(f.ablage, d.werte(), lambda an: gesetzt.append(an))
+    ein = f.ablage.z.eingaenge()[-1]
+    f.ablage.z.set("eingaenge", [ein])            # Hineingezogenes zählt zum ersten Eingang (frühere Tests haben eigene angelegt)
+    assert ein["kopie"] is False and ein["auto"] and gesetzt == [True] and (tmp_path / "Post").is_dir()
+    assert f.ablage.z.einstellung()["ziel_basis"] == str(tmp_path / "Ablage")
+
+    class M:
+        def bereit(self): return True
+        def json_fragen(self, s, t, max_tokens=300):
+            return json.dumps({"art": "Steuer", "absender": "Finanzamt", "datum": "10.12.2026", "nummer": "", "betrag": "", "sicher": 95,
+                               "wie": "Test", "ziel": "", "frist": "10.01.2027"})
+    f.ablage.modell_holen = lambda: M()
+    q = tmp_path / "Bescheid.pdf"; _pdf_mit_text(q, "Finanzamt Konstanz\nEinkommensteuerbescheid 2025\nEinspruch bis 10.01.2027")
+    vorher = len(f.ablage.z.verlauf())
+    f.dropEvent(type("E", (), {"mimeData": lambda self: type("M", (), {"urls": lambda s: [QUrl.fromLocalFile(str(q))]})()})())
+    ok = warten(app, lambda: len(f.ablage.z.verlauf()) == vorher + 1, 10)
+    assert ok, (f.ablage.z.get("protokoll", [])[:5], f.ablage.z.vorschlaege()[:1])
+    h = f.ablage.z.verlauf()[0]
+    assert h["ziel"] == "Steuer/2026" and q.exists()                         # hineingezogen = Kopie, Original bleibt
+    f.ablage_seite.auffrischen(); app.processEvents()
+    assert f.ablage_seite.reiter.tabText(1).startswith("Fristen (")
+    assert any(f.ablage_seite.fr.item(i, 1).text().startswith("Steuer") for i in range(f.ablage_seite.fr.rowCount()))

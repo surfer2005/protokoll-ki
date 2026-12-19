@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QMenu, QToolButton, QWidget)
 
 from .ui_gemeinsam import brechbar
 from . import ablage as ab
@@ -40,6 +40,13 @@ class AblageSeite(QWidget):
         kopf = QHBoxLayout()
         self.kurz = leise(""); self.kurz.setWordWrap(True); kopf.addWidget(self.kurz, 1)
         s = QPushButton("Scannen …"); s.clicked.connect(self.zum_scannen.emit); kopf.addWidget(s)
+        # Mail ablegen (0.1.8): die in Apple Mail bzw. Outlook markierte(n) Mail(s) holen — oder Mails ins Fenster ziehen
+        self.mail_knopf = QToolButton(); self.mail_knopf.setText("Markierte Mail ablegen"); self.mail_knopf.setPopupMode(QToolButton.InstantPopup)
+        mm = QMenu(self.mail_knopf)
+        mm.addAction("aus Apple Mail", lambda: self.mail_holen("mail")); mm.addAction("aus Outlook", lambda: self.mail_holen("outlook"))
+        self.mail_knopf.setMenu(mm); self.mail_knopf.setToolTip("Die gerade markierte(n) Mail(s) als PDF ablegen, jeden Anhang einzeln. "
+                                                                  "Oder: Mail einfach in dieses Fenster ziehen.")
+        kopf.addWidget(self.mail_knopf)
         self.zur_einrichtung = QPushButton("Eingangsordner …"); kopf.addWidget(self.zur_einrichtung)
         v.addLayout(kopf)
         self.reiter = QTabWidget(); v.addWidget(self.reiter, 1)
@@ -63,6 +70,15 @@ class AblageSeite(QWidget):
         pz = QHBoxLayout(); pz.addStretch(); pweg = QPushButton("Protokoll löschen …"); pweg.clicked.connect(self._protokoll_loeschen)
         pz.addWidget(pweg); pl.addLayout(pz)
         self.reiter.addTab(pw, "Protokoll")
+        # Fristen (0.1.8): Zahlungsziel, Einspruchs-/Widerspruchsfrist … aus den Dokumenten; Erinnerung kommt als Mitteilung
+        self.fr = QTableWidget(0, 5); self.fr.setHorizontalHeaderLabels(["Frist", "Was", "Dokument", "", ""])
+        self.fr.verticalHeader().hide(); self.fr.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.fr.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        fw = QWidget(); fl = QVBoxLayout(fw); fl.setContentsMargins(0, 0, 0, 0); fl.addWidget(self.fr, 1)
+        fl.addWidget(leise("Die KI liest Zahlungsziele und Fristen aus den Dokumenten. Eine Woche vorher erinnert die App mit einer Mitteilung. "
+                           "„In Kalender“ legt einen Termin mit Erinnerung drei Tage vorher an (Kalender bzw. Outlook fragt nach)."))
+        self.reiter.insertTab(1, fw, "Fristen")
+        self.setAcceptDrops(True)
         self.uhr = QTimer(self); self.uhr.timeout.connect(self.auffrischen_wenn_geaendert); self._stand = None
 
     # ---------- Eingänge ----------
@@ -363,8 +379,96 @@ class AblageSeite(QWidget):
             jetzt = f"<span style='color:#1F6E5C'><b>⟳ {was}</b></span> · "
         self.kurz.setText(jetzt + (" · ".join(teile) if teile else "Noch kein Eingangsordner – unter „Eingangsordner …“ anlegen."))
 
+    # ---------- Fristen ----------
+    def _fristen_zeigen(self):
+        f = self.a.fristen()
+        offen = [x for x in f if x["tage"] >= 0]
+        self.reiter.setTabText(1, f"Fristen ({len(offen)})" if offen else "Fristen")
+        self.fr.setRowCount(len(f))
+        for i, x in enumerate(f):
+            t = x["tage"]
+            wann = "heute" if t == 0 else "morgen" if t == 1 else f"in {t} Tagen" if t > 1 else "abgelaufen"
+            a = QTableWidgetItem(f"{x['frist'].strftime('%d.%m.%Y')}\n{wann}")
+            if 0 <= t <= 7:
+                a.setForeground(Qt.red)
+            self.fr.setItem(i, 0, a)
+            self.fr.setItem(i, 1, QTableWidgetItem(f"{x['art']}\n{x['absender']}"))
+            self.fr.setItem(i, 2, QTableWidgetItem(f"{x['name']}\n{x['quelle']}"))
+            o = QPushButton("Öffnen"); o.clicked.connect(lambda _=False, p=x["pfad"]: self._ansehen(p)); self.fr.setCellWidget(i, 3, o)
+            k = QPushButton("In Kalender"); k.clicked.connect(lambda _=False, x=x: self._kalender(x)); self.fr.setCellWidget(i, 4, k)
+        self.fr.resizeRowsToContents()
+
+    def _kalender(self, x):
+        import tempfile
+        p = Path(tempfile.mkdtemp()) / f"Frist {x['frist'].strftime('%Y-%m-%d')}.ics"
+        p.write_text(ab.ics(x), encoding="utf-8")
+        self._ansehen(str(p))
+
+    # ---------- Mail ablegen ----------
+    def _mail_eingang(self) -> dict:
+        """Wohin hereingezogene/markierte Mails zählen: der erste Eingang (für den Namen im Verlauf); die Teile verschiebt die App immer."""
+        ein = self.a.z.eingaenge()
+        e = dict(ein[0]) if ein else {"id": "mail", "name": "Mail", "auto": True}
+        return {**e, "kopie": False}
+
+    def _im_hintergrund(self, dateien: list[Path], ordner: Path | None = None):
+        import threading
+        e = self._mail_eingang()
+
+        def los():
+            for d in dateien:
+                try:
+                    self.a.verarbeiten(e, d)
+                except Exception as ex:  # noqa: BLE001
+                    self.a.melden(f"{d.name}: {ex}")
+        threading.Thread(target=los, daemon=True).start()
+
+    def mail_holen(self, programm: str):
+        from . import mailablage
+        import sys
+        if sys.platform != "darwin":
+            QMessageBox.information(self, "Mail ablegen", "Geht nur auf dem Mac."); return
+        ordner = self.a.z.o / "mailimport" / time.strftime("%Y%m%d-%H%M%S"); ordner.mkdir(parents=True, exist_ok=True)
+        try:
+            neu = mailablage.markierte_holen(ordner, programm)
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.warning(self, "Mail ablegen", str(ex)); return
+        if not neu:
+            QMessageBox.information(self, "Mail ablegen", f"In {'Apple Mail' if programm == 'mail' else 'Outlook'} ist keine Mail markiert."); return
+        self.a.melden(f"{len(neu)} Mail(s) aus {'Apple Mail' if programm == 'mail' else 'Outlook'} geholt – werden abgelegt")
+        self._im_hintergrund(neu)
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.hineinziehen([u for u in e.mimeData().urls()])
+
+    def hineinziehen(self, urls) -> None:
+        """Ins Fenster gezogen: Dateien (auch .eml/.msg) → abgelegt; eine Mail direkt aus Apple Mail (message:-Adresse) → die markierte
+        Mail wird geholt (beim Ziehen ist sie markiert)."""
+        import shutil as _sh
+        dateien, apple = [], False
+        ordner = self.a.z.o / "mailimport" / time.strftime("%Y%m%d-%H%M%S"); ordner.mkdir(parents=True, exist_ok=True)
+        for u in urls:
+            if u.scheme() == "message":
+                apple = True
+            elif u.isLocalFile():
+                p = Path(u.toLocalFile())
+                if p.is_file() and p.suffix.lower() in ab.DATEITYPEN:
+                    ziel = ordner / p.name; _sh.copy2(p, ziel); dateien.append(ziel)   # Kopie — das Original bleibt, wo es war
+        if apple:
+            self.mail_holen("mail")
+        if dateien:
+            self.a.melden(f"{len(dateien)} Datei(en) hineingezogen – werden abgelegt")
+            self._im_hintergrund(dateien)
+        if not apple and not dateien:
+            QMessageBox.information(self, "Ablegen", "Damit kann die App nichts anfangen. Mails aus Outlook: Mail markieren und "
+                                    "„Markierte Mail ablegen → aus Outlook“ drücken.")
+
     def auffrischen(self):
-        self._kurz_zeigen(); self._eingaenge_zeigen(); self._vorschlaege_zeigen(); self._verlauf_zeigen(); self._regeln_zeigen(); self._protokoll_zeigen()
+        self._fristen_zeigen(); self._kurz_zeigen(); self._eingaenge_zeigen(); self._vorschlaege_zeigen(); self._verlauf_zeigen(); self._regeln_zeigen(); self._protokoll_zeigen()
         self._stand = self._kennung()
 
     def _kennung(self):

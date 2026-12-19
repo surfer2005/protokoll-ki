@@ -37,6 +37,7 @@ class EinstellungenSeite(QWidget):
     zugang_geaendert = Signal()
     dienst_geaendert = Signal(bool)
     modell_geaendert = Signal()
+    _update_stand = Signal(str, str)          # (Zustand, Text) aus dem Faden der Update-Suche
 
     def __init__(self, cfg: dict, speichern, zugang, modellliste, chat_einstellungen_neu=lambda: None):
         super().__init__()
@@ -167,7 +168,7 @@ class EinstellungenSeite(QWidget):
         kv.addWidget(leise("Zur Auswahl steht nur, was unter Allgemein → Modelle auf diesem Mac liegt."))
         v.addWidget(k)
         k, kv = karte("Mikrofon")
-        zz, self.mikro_sch, _ = schalter_zeile("Diktieren im Chat", "Abschrift mit Whisper auf diesem Mac. Für Teams-Ton zusätzlich einmal die "
+        zz, self.mikro_sch, _ = schalter_zeile("Diktieren im Chat", "Zwei Knöpfe im Chat: 🎤 schnell (Diktat von macOS) und 🎤≋ genau (Whisper auf diesem Mac). Für Teams-Ton zusätzlich einmal die "
                                               "Freigabe „Bildschirm- und Systemaudioaufnahme“.", self.cfg.get("chat_mikro", True) is not False,
                                               lambda an: (self._setzen(chat_mikro=an), self.chat_neu()))
         kv.addWidget(zz)
@@ -330,8 +331,83 @@ class EinstellungenSeite(QWidget):
                                     "„Vertrauenswürdige Stammzertifizierungsstellen“.")
 
     # ---------- Allgemein ----------
+    # ---------- Version / Update ----------
+    def _update_suchen(self):
+        import threading
+        from . import aktualisieren as akt
+        self.upd_knopf.setEnabled(False); self.upd_text.setText("Suche nach einer neuen Fassung …")
+
+        def los():
+            try:
+                info = akt.neueste()
+            except Exception as ex:  # noqa: BLE001
+                self._update_stand.emit("fehler", f"Suche ging nicht: {ex}"); return
+            if not akt.neuer(info["version"]):
+                self._update_stand.emit("aktuell", f"Diese Fassung ist aktuell ({info['version'] or '–'})."); return
+            self._update_info = info
+            self._update_stand.emit("da", info["version"])
+        threading.Thread(target=los, daemon=True).start()
+
+    def _update_zeigen(self, stand: str, text: str):
+        if stand == "da":
+            self.upd_knopf.setEnabled(True)
+            if QMessageBox.question(self, "Neue Version", f"Protokoll KI {text} ist da.\n\nJetzt aktualisieren? Die App startet danach neu.") \
+                    == QMessageBox.Yes:
+                self._update_einspielen()
+            else:
+                self.upd_text.setText(f"{text} ist da — „Nach neuer Version suchen“ erneut drücken, um zu aktualisieren.")
+            return
+        if stand == "fortschritt":
+            self.upd_text.setText(text); return
+        if stand == "fertig":
+            from PySide6.QtWidgets import QApplication
+            self.upd_text.setText("Fertig — die App startet neu …")
+            QApplication.instance().quit(); return
+        if stand == "hand":
+            self.upd_knopf.setEnabled(True); self.upd_text.setText(text)
+            QMessageBox.information(self, "Neue Version", text); return
+        self.upd_knopf.setEnabled(True); self.upd_text.setText(text)
+
+    def _update_einspielen(self):
+        import threading
+        from . import aktualisieren as akt, macos
+        info = self._update_info
+        self.upd_knopf.setEnabled(False)
+
+        def los():
+            try:
+                neu = akt.laden(info, lambda pz: self._update_stand.emit("fortschritt", f"Lade {info['version']} … {pz} %"))
+            except Exception as ex:  # noqa: BLE001
+                self._update_stand.emit("fehler", f"Laden ging nicht: {ex}"); return
+            try:
+                ziel = akt.ersetzen(neu, autostart.app_pfad())
+            except Exception as ex:  # noqa: BLE001
+                try:
+                    macos.im_finder_zeigen(str(neu))
+                except Exception:  # noqa: BLE001
+                    pass
+                self._update_stand.emit("hand", f"{ex}\n\nDie neue App ist im Finder markiert."); return
+            if autostart.dienst_an():                       # der Hintergrund läuft noch mit der alten App → neu starten
+                try:
+                    autostart.dienst_setzen(False); autostart.dienst_setzen(True)
+                except Exception:  # noqa: BLE001
+                    pass
+            akt.neu_starten(ziel)
+            self._update_stand.emit("fertig", "")
+        threading.Thread(target=los, daemon=True).start()
+
     def _allgemein(self) -> QWidget:
         w = QWidget(); v = QVBoxLayout(w)
+        # Version (0.1.8): neue Fassung nur auf Knopfdruck suchen und selbst einspielen (aktualisieren.py)
+        from . import __version__
+        k, kv = karte("Version")
+        z = QHBoxLayout(); z.addWidget(QLabel(f"Diese Fassung: <b>{__version__}</b>"))
+        self.upd_knopf = QPushButton("Nach neuer Version suchen"); self.upd_knopf.clicked.connect(self._update_suchen); z.addWidget(self.upd_knopf)
+        z.addStretch(); kv.addLayout(z)
+        self.upd_text = leise("Die App geht dafür kurz ins Netz (GitHub). Eine neue Fassung wird geprüft (Prüfsumme), die alte App kommt in "
+                              "den Papierkorb, die neue an dieselbe Stelle, dann startet sie neu."); kv.addWidget(self.upd_text)
+        self._update_stand.connect(self._update_zeigen)
+        v.addWidget(k)
         k, kv = karte("Darstellung und Start")
         z = QHBoxLayout(); z.addWidget(QLabel("Sprache")); self.sprache = QComboBox(); self.sprache.addItem("Deutsch", "de"); self.sprache.addItem("English", "en")
         self.sprache.setCurrentIndex(1 if self.cfg.get("sprache") == "en" else 0)

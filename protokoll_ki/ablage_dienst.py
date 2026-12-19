@@ -18,13 +18,14 @@ import contextlib
 import json
 import os
 import secrets
+import shutil
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 from . import ablage as ab
-from . import duplikat
+from . import duplikat, mailablage
 from .ablage_lesen import erkennen
 
 LEERLAUF_S = 10 * 60
@@ -267,6 +268,8 @@ class Ablage:
                 self.stand_schreiben()
             self.melden(f"Doppelt: {pfad.name} – nicht abgelegt, wartet unter „Zu prüfen“.")
             return vs
+        if pfad.suffix.lower() in mailablage.MAILTYPEN:
+            return self._mail(eingang, pfad, kz)
         eng = None
         if self.modell_holen:
             try:
@@ -279,6 +282,7 @@ class Ablage:
         erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
         vs = ab.entscheiden(str(pfad), erk, self.z.regeln(), eingang, e["muster"], text, e.get("art_ordner"), self.uhr())
         vs["pruefsumme"] = summe
+        vs["text"] = str(text or "")[:1500]                 # für „Wo liegt …?“ im Chat (sucht auch im Inhalt, 0.1.8)
         vm = duplikat.vermutlich(erk, self.z.verlauf())
         if vm:
             t = duplikat.hinweis("vermutlich", vm)
@@ -288,6 +292,7 @@ class Ablage:
             if vs["automatisch"]:
                 h = ab.ausfuehren(vs, pfad, basis, eingang.get("kopie", True), self.z.o / "originale", eingang["name"], "automatisch",
                                   self.uhr(), kaesten=self.ocr_kaesten)
+                h["text"] = vs["text"]
                 self._verlauf_dazu(h)
                 self.melden(f"Abgelegt: {h['name']} → {h['ziel']}")
                 self.stand_schreiben()
@@ -299,6 +304,22 @@ class Ablage:
         self.melden(f"Zu prüfen: {pfad.name} – {warum}")
         return vs
 
+    def fristen(self) -> list[dict]:
+        return ab.fristen(self.z.verlauf(), self.z.vorschlaege(), self.uhr())
+
+    def fristen_erinnern(self, tage: int = 7) -> list[dict]:
+        """Fristen in den nächsten `tage` Tagen (und heute), an die noch nicht erinnert wurde → markiert sie als erinnert.
+        Dienst und Fenster rufen das; die Markierung liegt in den gemeinsamen Dateien, also kommt jede Erinnerung nur EINMAL."""
+        with self.z.sperre():
+            schon = set(self.z.get("fristen_erinnert", []))
+            neu = [f for f in self.fristen() if 0 <= f["tage"] <= tage and f"{f['id']}|{f['frist']}" not in schon]
+            if neu:
+                schon |= {f"{f['id']}|{f['frist']}" for f in neu}
+                self.z.set("fristen_erinnert", sorted(schon)[-500:])
+        for f in neu:
+            self.melden("Erinnerung – " + ab.frist_text(f))
+        return neu
+
     def verlauf_loeschen(self) -> int:
         """Verlauf leeren → Zahl der Einträge. Gesicherte Originale (für Rückgängig beim Verschieben) bleiben im Ordner „originale“."""
         with self.z.sperre():
@@ -306,6 +327,35 @@ class Ablage:
         self.melden(f"Verlauf gelöscht ({n} Einträge)")
         self.stand_schreiben()
         return n
+
+    def _mail(self, eingang: dict, pfad: Path, kz: str) -> dict:
+        """Mail (.eml/.msg) → Mail-PDF + jeder Anhang als eigene Datei (0.1.8, mailablage.py). Die Teile entstehen in einem eigenen
+        Arbeitsordner (nicht im Eingang — sonst blieben sie bei „Kopie“ dort liegen) und werden wie jedes Dokument abgelegt. Die Mail
+        selbst: bei „Verschieben“ gesichert (originale), bei „Kopie“ bleibt sie im Eingang."""
+        arbeit = self.z.o / "mailteile" / secrets.token_hex(4)
+        arbeit.mkdir(parents=True, exist_ok=True)
+        try:
+            teile = mailablage.zerlegen(pfad, arbeit)
+        except Exception as ex:  # noqa: BLE001
+            self.melden(f"Mail {pfad.name}: konnte nicht gelesen werden ({ex})")
+            with self.z.sperre():
+                gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
+            return {}
+        with self.z.sperre():
+            gesehen = self.z.get("gesehen", {}); gesehen[str(pfad)] = kz; self.z.set("gesehen", gesehen)
+        if not eingang.get("kopie", True):
+            ziel = self.z.o / "originale"; ziel.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.move(str(pfad), str(ziel / f"{secrets.token_hex(4)}_{pfad.name}"))
+            except OSError:
+                pass
+        self.melden(f"Mail {pfad.name}: PDF der Mail + {len(teile) - 1} Anhang/Anhänge – werden abgelegt")
+        teil_eingang = {**eingang, "kopie": False}           # die Teile gehören der App → immer verschieben
+        ergebnis = {}
+        for t in teile:
+            r = self.verarbeiten(teil_eingang, t)
+            ergebnis = ergebnis or (r or {})
+        return {"mail": pfad.name, "teile": len(teile), **({"id": ergebnis.get("id")} if ergebnis.get("id") else {})}
 
     def _verlauf_dazu(self, h: dict) -> None:
         v = self.z.verlauf(); v.insert(0, h); self.z.set("verlauf", v[:MAX_VERLAUF])
@@ -330,6 +380,7 @@ class Ablage:
             e = self.z.einstellung()
             h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), ein.get("kopie", True), self.z.o / "originale",
                               vs.get("ein", ""), wer or self.wer, self.uhr(), kaesten=self.ocr_kaesten)
+            h["text"] = vs.get("text", "")
             self._verlauf_dazu(h)
             self.z.set("vorschlaege", [x for x in vl if x["id"] != vid])
             self.stand_schreiben()

@@ -483,3 +483,54 @@ def test_seite_chats_mit_mehr_menue(dienst):
     assert "'Umbenennen'" in t and "'Löschen'" in t and "/umbenennen" in t
     assert "Gespräch löschen<" not in t and 'id="loeschen"' not in t                    # das ⋯ ersetzt den Knopf oben
     assert "teil: i" in t and "X-Teile" in t                                              # Satz für Satz, nächster Teil vorab
+
+
+@pytest.mark.skipif(not shutil.which("openssl"), reason="openssl fehlt")
+def test_besprechung_im_browser_aufnehmen(dienst, tmp_path):
+    """0.1.8: Zustimmung Pflicht, Stücke (Int16 16 kHz) laufend in aufnahmen/web-<id>.wav, nach „Ende“ Abschrift, Ton danach weg;
+    fremde Sitzung sieht die Aufnahme nicht; Verwerfen löscht den Ton."""
+    import array
+    import math
+
+    class Hoerer:
+        def hoeren_datei(self, pfad, sprache="de", fortschritt=lambda t: None):
+            import wave
+            with wave.open(str(pfad), "rb") as w:
+                assert w.getframerate() == 16000 and w.getnchannels() == 1
+                return f"Abschrift {w.getnframes() // 16000} Sekunden"
+
+    class Wb:
+        ordner = tmp_path / "werkbank"
+    d = dienst(https=True)
+    d.hoerer_holen = lambda: Hoerer(); d.werkbank = Wb()
+    d.zugaenge.benutzer_setzen("Chef", "geheim123")
+    port = d.e["port"]; ca = einstellungen.ORDNER / "heimnetz" / "https" / "ca.pem"
+    s = requests.Session(); s.verify = str(ca); b = f"https://127.0.0.1:{port}"
+    assert s.post(b + "/api/anmelden", json={"zugang": "Chef", "kennwort": "geheim123"}, headers=KOPF, timeout=5).status_code == 200
+    assert s.post(b + "/api/aufnahme", json={}, headers=KOPF, timeout=5).status_code == 400            # ohne Zustimmung nicht
+    aid = s.post(b + "/api/aufnahme", json={"zustimmung": True}, headers=KOPF, timeout=5).json()["id"]
+    ton = array.array("h", (int(8000 * math.sin(i / 10)) for i in range(16000 * 3))).tobytes()        # 3 Sekunden
+    for i in range(0, len(ton), 32000):
+        r = s.post(f"{b}/api/aufnahme/{aid}/teil", data=ton[i:i + 32000], headers={**KOPF, "Content-Type": "application/octet-stream"}, timeout=5)
+        assert r.status_code == 200
+    assert r.json()["sekunden"] == 3
+    wav = Wb.ordner / "aufnahmen" / f"web-{aid}.wav"
+    assert wav.exists()
+    fremd = requests.Session(); fremd.verify = str(ca)
+    assert fremd.get(f"{b}/api/aufnahme/{aid}", timeout=5).status_code == 401
+    assert s.post(f"{b}/api/aufnahme/{aid}/ende", json={}, headers=KOPF, timeout=5).status_code == 200
+    for _ in range(50):
+        st = s.get(f"{b}/api/aufnahme/{aid}", timeout=5).json()
+        if st["stand"] == "fertig":
+            break
+        time.sleep(0.1)
+    assert st["text"] == "Abschrift 3 Sekunden" and not wav.exists()                                   # Ton nach der Abschrift weg
+    # Verwerfen: nichts bleibt
+    aid2 = s.post(b + "/api/aufnahme", json={"zustimmung": True}, headers=KOPF, timeout=5).json()["id"]
+    s.post(f"{b}/api/aufnahme/{aid2}/teil", data=ton[:3200], headers=KOPF, timeout=5)
+    assert s.post(f"{b}/api/aufnahme/{aid2}/verwerfen", json={}, headers=KOPF, timeout=5).status_code == 200
+    assert not (Wb.ordner / "aufnahmen" / f"web-{aid2}.wav").exists()
+    assert s.get(f"{b}/api/aufnahme/{aid2}", timeout=5).status_code == 404
+    # ohne HTTPS geht es nicht
+    d2 = dienst(); d2.zugaenge.benutzer_setzen("Chef", "geheim123"); s2, _ = anmelden(d2, "Chef", "geheim123")
+    assert s2.post(d2.basis + "/api/aufnahme", json={"zustimmung": True}, headers=KOPF, timeout=5).status_code == 403

@@ -175,3 +175,39 @@ def test_verlauf_loeschen(tmp_path):
     a.z.set("verlauf", [{"name": "x"}, {"name": "y"}])
     assert a.verlauf_loeschen() == 2 and a.z.verlauf() == []
     assert any("Verlauf gelöscht" in p["text"] for p in a.z.get("protokoll", []))
+
+
+def test_fristen_und_erinnerung(tmp_path):
+    """0.1.8: Frist aus der Erkennung, Erinnerung höchstens einmal, Kalendereintrag."""
+    from datetime import datetime
+    from protokoll_ki import ablage as ab
+    from protokoll_ki.ablage_dienst import Ablage
+    from protokoll_ki.ablage_lesen import frist_datum
+    assert frist_datum("5.1.27") == "05.01.2027" and frist_datum("2026-12-24") == "24.12.2026" and frist_datum("bald") == ""
+    a = Ablage(tmp_path / "z", uhr=lambda: datetime(2026, 12, 19, 9))
+    a.z.set("verlauf", [{"id": "h1", "name": "2026-12-01_Finanzamt_Steuer.pdf", "ziel_pfad": "/a/b.pdf",
+                         "erkennung": {"art": "Steuer", "absender": "Finanzamt", "frist": "24.12.2026"}},
+                        {"id": "h2", "name": "x.pdf", "erkennung": {"art": "Rechnung", "frist": "30.01.2027"}}])
+    f = a.fristen()
+    assert [x["id"] for x in f] == ["h1", "h2"] and f[0]["tage"] == 5
+    assert [x["id"] for x in a.fristen_erinnern()] == ["h1"]
+    assert a.fristen_erinnern() == []                       # nur einmal
+    assert "in 5 Tagen" in ab.frist_text(f[0]) and "DTSTART;VALUE=DATE:20261224" in ab.ics(f[0])
+
+
+def test_suche_findet_auch_im_inhalt():
+    from protokoll_ki import ablage as ab
+    v = [{"name": "2026-12-01_Allianz_Versicherung.pdf", "ziel": "Versicherungen/Allianz/2026", "ziel_pfad": "/x/a.pdf",
+          "erkennung": {"art": "Versicherung", "absender": "Allianz"}, "text": "Ihre Betriebshaftpflicht Police Nr. 4711"}]
+    assert ab.suchen("Police Betriebshaftpflicht", v)
+
+
+def test_update_vergleich_und_neueste():
+    import json
+    from protokoll_ki import aktualisieren as akt
+    assert akt.neuer("0.1.10", "0.1.9") and not akt.neuer("0.1.7", "0.1.7") and not akt.neuer("0.1.6", "0.1.7")
+    roh = json.dumps({"tag_name": "v0.1.8", "html_url": "u", "assets": [
+        {"name": "Protokoll-KI-macOS-0.1.8.dmg", "browser_download_url": "d"},
+        {"name": "Protokoll-KI-macOS-0.1.8.zip", "browser_download_url": "z", "size": 5, "digest": "sha256:abc"}]})
+    i = akt.neueste(holen=lambda url: roh)
+    assert i == {"version": "0.1.8", "zip_url": "z", "sha256": "abc", "groesse": 5, "seite": "u"}

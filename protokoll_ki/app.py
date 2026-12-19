@@ -21,14 +21,15 @@ from .lader import Lader
 from .modellliste import ModellListe
 from .ui_gemeinsam import Hauptbereich, seite
 from .seite_einstellungen import rollen
+from .einrichtung import so_gehts_seite
 from .werkbank import Werkbank
 
 NAV = {"de": {"chat": "Chat", "liste": "Protokolle", "ablage": "Ablage", "scan": "Scannen", "neu": "Neues Protokoll", "vorlagen": "Vorlagen",
-              "namen": "Namen", "einstellungen": "Einstellungen"},
+              "namen": "Namen", "hilfe": "So geht's", "einstellungen": "Einstellungen"},
        "en": {"chat": "Chat", "liste": "Minutes", "ablage": "Filing", "scan": "Scan", "neu": "New minutes", "vorlagen": "Templates",
-              "namen": "Names", "einstellungen": "Settings"}}
+              "namen": "Names", "hilfe": "How to", "einstellungen": "Settings"}}
 SYMBOL = {"chat": "chat", "liste": "protokoll", "ablage": "ablage", "scan": "scannen", "neu": "neu", "vorlagen": "vorlage", "namen": "namen",
-          "einstellungen": "einstellungen"}
+          "hilfe": "hilfe", "einstellungen": "einstellungen"}
 
 
 class Bote(QObject):
@@ -147,9 +148,12 @@ class Fenster(QMainWindow):
         wer = []
         if mid == f"llm:{self.cfg.get('modell') or VORGABE_MODELL}":
             wer += ["Chat", "Protokolle", "Ablage"]
-        if mid == "whisper":
-            wer.append("Abschrift")
-        if mid.startswith("qwen-"):
+        # Nur was wirklich gebraucht wird, sperrt „Entfernen“ (0.1.7, Peter 19.12.: „ich kann nirgendwo etwas entfernen“ — vorher
+        # galt JEDES Qwen-Modell als „Vorlesen“ und Whisper als „Abschrift“, also war nichts entfernbar). Whisper und „schnell“
+        # sind freiwillig (fehlen sie, gibt es kein Diktat bzw. liest das große Modell vor); der Stimmentwurf wird nur gebraucht,
+        # solange die Männerstimme noch nicht auf dem Mac liegt (seit 0.1.7 liegt sie der App bei).
+        from . import sprecher_wahl
+        if mid in sprecher_wahl.braucht():
             wer.append("Vorlesen")
         return wer
 
@@ -180,6 +184,7 @@ class Fenster(QMainWindow):
                               ("neu", seite(n["neu"], "", self.neu, rollen=False, breite=1300), False),
                               ("vorlagen", seite(n["vorlagen"], "", self.vorlagen, rollen=False), False),
                               ("namen", seite(n["namen"], "", self.namen, rollen=False), False),
+                              ("hilfe", seite(n["hilfe"], "", so_gehts_seite(), breite=900), True),
                               ("einstellungen", seite(n["einstellungen"], "", self.einst, rollen=False, breite=1000), True)):
             self.seiten[key] = self.haupt.addTab(w, n[key], SYMBOL[key], unten=unten)
         self.haupt.zusatz(self.chat.liste)
@@ -207,8 +212,31 @@ class Fenster(QMainWindow):
         self.einst.modell_geaendert.connect(lambda: self.engine_holen())
         self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
         self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
-        from PySide6.QtCore import QTimer
+        # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage
+        self.setAcceptDrops(True)
+        # Einrichtung beim ersten Start (0.1.8): noch kein Eingangsordner und nicht „Später“ gewählt
+        if QApplication.platformName() != "offscreen" and not self.ablage.z.eingaenge() and not self.cfg.get("einrichtung_spaeter"):
+            QTimer.singleShot(700, self.erste_einrichtung)
         self._aufnahme_uhr = QTimer(self); self._aufnahme_uhr.timeout.connect(self.aufnahme_pruefen); self._aufnahme_uhr.start(1000)
+
+    def erste_einrichtung(self):
+        from .einrichtung import ErsteEinrichtung, anwenden
+        d = ErsteEinrichtung(self)
+        if d.exec() != ErsteEinrichtung.Accepted:
+            self.cfg["einrichtung_spaeter"] = True; speichern(self.cfg); return
+        try:
+            anwenden(self.ablage, d.werte(), autostart.dienst_setzen)
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.warning(self, "Einrichten", str(ex)); return
+        self.einst.dienst_sch.setChecked(autostart.dienst_an())
+        self._beobachten_wenn_noetig(); self._menueleiste(); self.ablage_seite.auffrischen(); self.zeigen("ablage")
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.zeigen("ablage"); self.ablage_seite.hineinziehen(list(e.mimeData().urls()))
 
     def zeigen(self, key: str):
         self.haupt.setCurrentIndex(self.seiten[key])

@@ -729,6 +729,16 @@ tr.klick{cursor:pointer}.pill{border-radius:20px;padding:1px 9px;font-size:12px}
  <div class="raster" style="margin-top:8px"><label>Vorlage<select id="vorlage"></select></label><label>Datum<input type="date" id="datum"></label>
  <label>Titel<input id="titel" placeholder="z. B. Begehung Steg 3"></label><label>Art / Ort<input id="ort" placeholder="Teams, Vor Ort, Telefon"></label></div>
  <label>Teilnehmer (Komma getrennt)<input id="teil"></label>
+ <div class="karte" id="aufn" hidden style="margin:10px 0"><b>Besprechung aufnehmen</b>
+  <p class="klein">Mit dem Mikrofon dieses Geräts. Der Mac schreibt den Ton danach ab (Whisper), dann wird der Ton gelöscht.
+   Den Ton anderer Programme (z. B. Teams auf diesem Gerät) nimmt der Browser nicht mit – dafür die App am Mac nehmen.</p>
+  <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="zust" style="width:auto;margin-top:3px">
+   <span>Alle Teilnehmer wurden informiert und sind mit der Aufnahme einverstanden (§ 201 StGB).</span></label>
+  <p><button class="knopf prim" id="aufstart" type="button" disabled>● Aufnahme starten</button>
+   <button class="knopf" id="aufstopp" type="button" hidden>■ Beenden und abschreiben</button>
+   <button class="knopf" id="aufweg" type="button" hidden>Verwerfen</button>
+   <span class="klein" id="aufzeit"></span></p>
+  <p class="klein" id="aufhinweis"></p></div>
  <label>Notizen / Abschrift<textarea id="text" rows="7" placeholder="Notizen eintippen oder mit der Diktierfunktion der Tastatur sprechen"></textarea></label>
  <p><button class="knopf prim" id="erstellen">Entwurf erstellen</button> <span class="klein" id="kis"></span></p></div>
  <div class="karte"><b>Meine Protokolle</b><table><thead><tr><th>Datum</th><th>Titel</th><th>Vorlage</th><th>Stand</th></tr></thead><tbody id="tab"></tbody></table></div></div>
@@ -750,8 +760,53 @@ $('zurliste').onclick=liste
 $('erstellen').onclick=function(){$('erstellen').disabled=true;$('kis').textContent='Die KI auf dem Mac schreibt den Entwurf …'
  api('/api/protokolle',{vorlage:$('vorlage').value,datum:$('datum').value,titel:$('titel').value,art_ort:$('ort').value,teilnehmer:$('teil').value.split(',').map(function(x){return x.trim()}).filter(Boolean),text:$('text').value})
  .then(function(d){$('kis').textContent='';$('erstellen').disabled=false;oeffnen(d.id)}).catch(function(e){$('kis').textContent='';$('erstellen').disabled=false;$('fehler').textContent=e.message})}
+// ---------- Besprechung aufnehmen (0.1.8): Ton als Int16 16 kHz mono, alle 20 s ein Stück an den Mac ----------
+var A=null
+function aufHinweis(t,f){$('aufhinweis').textContent=t||'';$('aufhinweis').className=f?'fehler':'klein'}
+function zeit(s){s=Math.floor(s);return Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
+function aufKnoepfe(){var l=!!(A&&A.laeuft);$('aufstart').hidden=l;$('aufstopp').hidden=!l;$('aufweg').hidden=!l;$('zust').disabled=l;$('aufstart').disabled=l||!$('zust').checked}
+$('zust').onchange=aufKnoepfe
+function rohPost(p,daten){return fetch(p,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-KAI-KI':'1'},body:daten,credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.fehler||r.status);return j})})}
+function stueckSenden(){if(!A||A.sendet||!A.puffer.length)return Promise.resolve()
+ var n=0;A.puffer.forEach(function(b){n+=b.length});var alles=new Int16Array(n),o=0;A.puffer.forEach(function(b){alles.set(b,o);o+=b.length})
+ A.puffer=[];A.sendet=true
+ return rohPost('/api/aufnahme/'+A.id+'/teil',alles.buffer).then(function(){A.sendet=false;A.fehlversuche=0},function(e){A.sendet=false;A.puffer.unshift(alles);A.fehlversuche=(A.fehlversuche||0)+1
+  aufHinweis('Verbindung zum Mac gestört – die Aufnahme läuft weiter, der Ton wird nachgeschickt. ('+e.message+')',true)})}
+function aufStarten(){aufHinweis('')
+ navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}).then(function(stream){
+  return api('/api/aufnahme',{zustimmung:true}).then(function(d){
+   var Ctx=window.AudioContext||window.webkitAudioContext,ctx=new Ctx(),quelle=ctx.createMediaStreamSource(stream),proz=ctx.createScriptProcessor(4096,1,1)
+   var faktor=ctx.sampleRate/16000,rest=0
+   A={id:d.id,stream:stream,ctx:ctx,proz:proz,quelle:quelle,puffer:[],laeuft:true,start:Date.now(),sendet:false,sperre:null}
+   proz.onaudioprocess=function(ev){if(!A||!A.laeuft)return;var x=ev.inputBuffer.getChannelData(0),n=Math.floor((x.length-rest)/faktor),out=new Int16Array(Math.max(0,n)),i
+    for(i=0;i<n;i++){var v=x[Math.floor(rest+i*faktor)];v=v<-1?-1:v>1?1:v;out[i]=v<0?v*32768:v*32767}
+    rest=rest+n*faktor-x.length;if(rest<0)rest=0;A.puffer.push(out)}
+   quelle.connect(proz);proz.connect(ctx.destination)
+   A.takt=setInterval(function(){$('aufzeit').textContent='● '+zeit((Date.now()-A.start)/1000)},1000)
+   A.senden=setInterval(stueckSenden,20000)
+   if(navigator.wakeLock)navigator.wakeLock.request('screen').then(function(s){if(A)A.sperre=s}).catch(function(){})
+   aufHinweis('Aufnahme läuft – den Bildschirm anlassen und die Seite offen lassen (gesperrt hört das Handy auf aufzunehmen).');aufKnoepfe()})
+   .catch(function(e){stream.getTracks().forEach(function(t){t.stop()});throw e})
+ }).catch(function(e){aufHinweis(e&&e.name==='NotAllowedError'?'Das Mikrofon ist nicht freigegeben – im Browser erlauben.':(e.message||'Aufnahme nicht möglich.'),true)})}
+function aufAufhoeren(){if(!A)return;A.laeuft=false;clearInterval(A.takt);clearInterval(A.senden);try{A.quelle.disconnect();A.proz.disconnect();A.ctx.close()}catch(e){}
+ A.stream.getTracks().forEach(function(t){t.stop()});if(A.sperre)A.sperre.release().catch(function(){})}
+function abwarten(id){api('/api/aufnahme/'+id).then(function(d){
+  if(d.stand==='fertig'){var t=$('text');t.value=(t.value.trim()?t.value.trim()+'\n\n':'')+(d.text||'').trim();A=null;aufKnoepfe();$('aufzeit').textContent=''
+   aufHinweis('Abschrift fertig ('+zeit(d.sekunden)+') – sie steht unten in den Notizen. Jetzt Titel und Teilnehmer ergänzen und „Entwurf erstellen“.');api('/api/aufnahme/'+id).catch(function(){});return}
+  if(d.stand==='fehler'){A=null;aufKnoepfe();$('aufzeit').textContent='';aufHinweis(d.fehler+' Der Ton liegt noch auf dem Mac – dort unter Protokolle „Abschrift nachholen“.',true);return}
+  aufHinweis((d.info||'Der Mac schreibt ab …')+' ('+zeit(d.sekunden)+' Ton) – die Seite kann offen bleiben.');setTimeout(function(){abwarten(id)},3000)})
+ .catch(function(e){aufHinweis('Stand nicht abrufbar ('+e.message+') – erneuter Versuch …',true);setTimeout(function(){abwarten(id)},5000)})}
+$('aufstart').onclick=aufStarten
+$('aufstopp').onclick=function(){if(!A)return;var id=A.id;aufAufhoeren();$('aufstopp').disabled=true;aufHinweis('Letztes Stück wird geschickt …')
+ var versuch=function(n){return stueckSenden().then(function(){if(A.puffer.length&&n<5)return new Promise(function(ok){setTimeout(ok,2000)}).then(function(){return versuch(n+1)})})}
+ versuch(0).then(function(){return api('/api/aufnahme/'+id+'/ende',{})}).then(function(){$('aufstopp').disabled=false;$('aufstopp').hidden=true;$('aufweg').hidden=true;abwarten(id)})
+ .catch(function(e){$('aufstopp').disabled=false;aufHinweis(e.message,true)})}
+$('aufweg').onclick=function(){if(!A)return;if($('aufweg').dataset.sicher!=='1'){$('aufweg').dataset.sicher='1';$('aufweg').textContent='Wirklich verwerfen?';return}
+ var id=A.id;aufAufhoeren();A=null;$('aufweg').dataset.sicher='';$('aufweg').textContent='Verwerfen';aufKnoepfe();$('aufzeit').textContent=''
+ api('/api/aufnahme/'+id+'/verwerfen',{}).then(function(){aufHinweis('Aufnahme verworfen – nichts gespeichert.')}).catch(function(e){aufHinweis(e.message,true)})}
+window.addEventListener('beforeunload',function(e){if(A&&A.laeuft){e.preventDefault();e.returnValue=''}})
 $('datum').value=new Date().toISOString().slice(0,10)
-fetch('/api/stand',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){if(!d.angemeldet&&d.anmeldung!=='ohne'){$('anmelden').hidden=false;$('liste').hidden=true;return}
+fetch('/api/stand',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){$('aufn').hidden=!d.mikro;if(!d.angemeldet&&d.anmeldung!=='ohne'){$('anmelden').hidden=false;$('liste').hidden=true;return}
  api('/api/vorlagen').then(function(v){$('vorlage').innerHTML=v.vorlagen.map(function(x){return '<option value="'+x.id+'">'+esc(x.name)+'</option>'}).join('')});liste()})
 })()
 </script></body></html>

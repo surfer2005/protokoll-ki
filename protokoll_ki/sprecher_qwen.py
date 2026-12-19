@@ -173,11 +173,16 @@ def mitgeliefert(art: str = "maennlich") -> Path | None:
 def mitgeliefert_uebernehmen(art: str = "maennlich") -> bool:
     """Mitgelieferte Stimme in die Ablage legen, wenn dort noch keine liegt → True, wenn danach eine da ist."""
     ziel = STIMMEN / f"eingebaut-{art}-{STAND}.wav"
-    if ziel.exists():
-        return True
     quelle = mitgeliefert(art)
     if not quelle:
-        return False
+        return ziel.exists()
+    # Die mitgelieferte Stimme gilt IMMER (Peter 19.12.: überall dieselbe Stimme) — eine vorher auf diesem Mac selbst erzeugte, etwas
+    # andere Männerstimme wird ersetzt.
+    try:
+        if ziel.exists() and ziel.read_bytes() == quelle.read_bytes():
+            return True
+    except OSError:
+        pass
     try:
         STIMMEN.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(quelle, ziel)

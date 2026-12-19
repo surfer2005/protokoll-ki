@@ -15,19 +15,20 @@ import re
 import secrets
 import shutil
 import unicodedata
-from datetime import datetime, time as uhrzeit
+from datetime import datetime, time as uhrzeit, timedelta
 from pathlib import Path
 
 SCHWELLE = 80                       # ab dieser Sicherheit legt ein automatischer Eingang selbst ab
 REGEL_SICHER = 99
 ARTEN = ["Rechnung", "Gutschrift", "Mahnung", "Lieferschein", "Angebot", "Auftrag", "Vertrag", "Versicherung", "Bescheid", "Steuer",
-         "Kontoauszug", "Personal", "Arzt", "Protokoll", "Bericht", "Präsentation", "Brief", "Quittung", "Foto", "Sonstiges"]
+         "Kontoauszug", "Personal", "Arzt", "Protokoll", "Bericht", "Präsentation", "Mail", "Brief", "Quittung", "Foto", "Sonstiges"]
 # Woran die KI die Arten unterscheidet (0.1.7, Peter 19.12.: Besprechungsprotokolle landeten nicht sauber, Versicherung in drei Ordnern)
 ART_HINWEIS = ("Protokoll = Besprechungsprotokoll, Telefonnotiz, Gesprächs-/Aktennotiz, Mail-Notiz. Versicherung = alles einer Versicherung "
                "(Police, Beitrag, Schaden, Schreiben). Steuer = Finanzamt, Steuerbescheid, Steuererklärung, Steuerberater. Bescheid = übrige "
                "Behörden (Genehmigung, Gebühren, Amt). Mahnung = Zahlungserinnerung/Mahnung. Kontoauszug = Bank, Kreditkarte. Personal = "
                "Arbeitsvertrag, Lohn/Gehalt, Bewerbung, Zeugnis, Krankmeldung eines Mitarbeiters. Arzt = Arztbrief, Befund, Rezept, "
-               "Arztrechnung. Bericht = Gutachten, Prüfbericht, Auswertung. Präsentation = Folien, Sitzungsunterlagen.")
+               "Arztrechnung. Bericht = Gutachten, Prüfbericht, Auswertung. Präsentation = Folien, Sitzungsunterlagen. Mail = ausgedruckte "
+               "E-Mail (oben „E-Mail“ mit Von/An/Datum/Betreff) — außer sie ist selbst eindeutig eine der anderen Arten.")
 DATEITYPEN = (".pdf", ".jpg", ".jpeg", ".png", ".heic",              # 0.1.3: dazu Office, Mac (iWork) und Text — s. dokumente_lesen.py
               ".xlsx", ".xlsm", ".xls", ".docx", ".doc", ".rtf", ".odt", ".pages", ".numbers", ".key", ".csv", ".txt",
               ".tif", ".tiff", ".webp", ".gif", ".bmp", ".xml", ".eml", ".msg", ".pptx", ".ppt", ".ods", ".odp", ".html", ".htm", ".md")
@@ -42,7 +43,7 @@ ART_ORDNER = {"Rechnung": "Rechnungen/{Jahr}/{Absender}", "Gutschrift": "Rechnun
               "Mahnung": "Rechnungen/{Jahr}/{Absender}", "Versicherung": "Versicherungen/{Absender}/{Jahr}",
               "Bescheid": "Bescheide/{Jahr}/{Absender}", "Steuer": "Steuer/{Jahr}", "Kontoauszug": "Bank/{Jahr}-{Monat}",
               "Personal": "Personal/{Jahr}", "Arzt": "Arzt/{Jahr}", "Protokoll": "Protokolle/{Jahr}", "Bericht": "Berichte/{Jahr}",
-              "Präsentation": "Präsentationen/{Jahr}"}
+              "Präsentation": "Präsentationen/{Jahr}", "Mail": "Mails/{Jahr}/{Absender}"}
 NACHT_VON, NACHT_BIS = uhrzeit(22, 0), uhrzeit(6, 0)
 
 
@@ -312,7 +313,7 @@ def heute_text(verlauf: list[dict], vorschlaege: list[dict], heute: datetime | N
     tag = (heute or datetime.now()).strftime("%Y-%m-%d")
     selbst = [h for h in verlauf if str(h.get("zeit", "")).startswith(tag) and not h.get("zurueck") and h.get("wie", "").startswith("automatisch")]
     t = (f"Heute im Eingang: {len(vorschlaege)} {'Datei wartet' if len(vorschlaege) == 1 else 'Dateien warten'} auf dich "
-         f"(Ablage → Vorschläge), {len(selbst)} hat die App selbst abgelegt.")
+         f"(Ablage → Zu prüfen), {len(selbst)} hat die App selbst abgelegt.")
     return t + "".join(f"\n• {h['name']} → {h['ziel']}" for h in selbst)
 
 
@@ -329,7 +330,8 @@ def suchen(begriff: str, verlauf: list[dict], ziel_basis: Path | None = None, gr
         if h.get("zurueck"):
             continue
         erk = h.get("erkennung") or {}
-        text = falten(" ".join([h.get("name", ""), h.get("ziel", ""), erk.get("absender", ""), erk.get("art", ""), erk.get("nummer", "")]))
+        text = falten(" ".join([h.get("name", ""), h.get("ziel", ""), erk.get("absender", ""), erk.get("art", ""), erk.get("nummer", ""),
+                                h.get("text", "")]))                # 0.1.8: auch im Inhalt (Text bzw. Texterkennung)
         if all(w in text for w in woerter) and h["ziel_pfad"] not in gesehen:
             gesehen.add(h["ziel_pfad"])
             hinweis = " · ".join(x for x in (erk.get("art"), erk.get("datum"), erk.get("betrag")) if bekannt(x))
@@ -346,3 +348,49 @@ def suchen(begriff: str, verlauf: list[dict], ziel_basis: Path | None = None, gr
                     if len(raus) >= grenze:
                         return raus
     return raus[:grenze]
+
+
+# ---------- Fristen (0.1.8, Peter 19.12.) ----------
+def frist_von(h: dict):
+    """Frist eines Verlaufs-/Vorschlagseintrags als date (oder None)."""
+    t = str((h.get("erkennung") or {}).get("frist") or "")
+    try:
+        return datetime.strptime(t, "%d.%m.%Y").date()
+    except ValueError:
+        return None
+
+
+def fristen(verlauf: list[dict], vorschlaege: list[dict], heute: datetime | None = None, vergangen_tage: int = 30) -> list[dict]:
+    """Alle Dokumente mit Frist (ab vor 30 Tagen) → [{id, frist (date), tage, name, pfad, art, absender, quelle}], früheste zuerst."""
+    tag = (heute or datetime.now()).date()
+    raus = []
+    for quelle, liste in (("abgelegt", verlauf), ("zu prüfen", vorschlaege)):
+        for h in liste:
+            if h.get("zurueck"):
+                continue
+            f = frist_von(h)
+            if not f or (tag - f).days > vergangen_tage:
+                continue
+            erk = h.get("erkennung") or {}
+            raus.append({"id": h.get("id", ""), "frist": f, "tage": (f - tag).days, "name": h.get("name") or Path(h.get("datei", "")).name,
+                         "pfad": h.get("ziel_pfad") or h.get("datei", ""), "art": erk.get("art", ""), "absender": erk.get("absender", ""),
+                         "quelle": quelle})
+    return sorted(raus, key=lambda x: x["frist"])
+
+
+def frist_text(f: dict) -> str:
+    t = f["tage"]
+    wann = "heute" if t == 0 else "morgen" if t == 1 else f"in {t} Tagen" if t > 1 else f"seit {-t} Tagen abgelaufen"
+    return f"Frist {f['frist'].strftime('%d.%m.%Y')} ({wann}): {f['art']} {f['absender']} – {f['name']}".replace("  ", " ")
+
+
+def ics(f: dict) -> str:
+    """Ganztägiger Kalendereintrag zur Frist mit Erinnerung 3 Tage vorher (zum Öffnen in Kalender bzw. Outlook)."""
+    tag = f["frist"].strftime("%Y%m%d")
+    naechster = (f["frist"] + timedelta(days=1)).strftime("%Y%m%d")
+    titel = f"Frist: {f['art']} {f['absender']}".strip().replace("\n", " ")
+    return ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Protokoll KI//DE\r\nBEGIN:VEVENT\r\n"
+            f"UID:{f['id'] or tag}-{secrets.token_hex(3)}@protokoll-ki\r\nDTSTAMP:{datetime.now().strftime('%Y%m%dT%H%M%S')}\r\n"
+            f"DTSTART;VALUE=DATE:{tag}\r\nDTEND;VALUE=DATE:{naechster}\r\nSUMMARY:{titel}\r\n"
+            f"DESCRIPTION:{f['name']} – {f['pfad']}\r\n"
+            "BEGIN:VALARM\r\nTRIGGER:-P3D\r\nACTION:DISPLAY\r\nDESCRIPTION:Frist\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")

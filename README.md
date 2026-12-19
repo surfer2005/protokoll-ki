@@ -37,6 +37,11 @@ Voraussetzung: Mac mit Apple-Chip (M1–M4), macOS 13 oder neuer (Ton des Macs a
   Art/Absender/Datum/Nummer/Betrag erkennen, nach Muster umbenennen, in Zielordner legen. Je Eingang „Automatisch ablegen“
   (aus = Testbetrieb, nur Vorschläge; an = ab 80 % selbst), Kopie oder Verschieben, sofort oder nur nachts (22–6 Uhr).
   Seite Ablage: Zu prüfen · Verlauf mit Rückgängig · Regeln (gehen vor der KI) · Protokoll (was Fenster und Hintergrund getan haben). Eingangsordner einrichten unter Einstellungen → Ablage (0.1.7). Die feste Männerstimme liegt der App bei (kein Stimmentwurf mehr nötig).
+- **0.1.8:** Mails ablegen (ins Fenster ziehen oder „Markierte Mail ablegen“ aus Apple Mail/Outlook → Mail als PDF, jeder Anhang einzeln) ·
+  Fristen (KI liest Zahlungsziele/Fristen, Reiter „Fristen“, Mitteilung eine Woche vorher, „In Kalender“) · Mitteilung bei neuen „Zu prüfen“ ·
+  Suche im Inhalt · zwei Mikrofone im Chat (🎤 schnell = Diktat von macOS, 🎤 mit Wellen = Whisper) · Einrichtung beim ersten Start ·
+  Seite „So geht's“ · „Nach neuer Version suchen“ (Einstellungen → Allgemein, lädt, prüft die Prüfsumme, ersetzt die App, startet neu) ·
+  Besprechung im Browser aufnehmen (Heimnetz mit HTTPS → Protokolle, Mikrofon des Geräts, Stücke alle 20 s an den Mac, Whisper schreibt ab).
 - **Hintergrunddienst** (wie HazelHelper): startet beim Anmelden ohne Fenster, Symbol in der Menüleiste (Stand, Pausieren, Ablage,
   Scannen). Getrennt davon: „Protokoll KI beim Anmelden öffnen“. Das Modell lädt der Dienst nur, wenn eine Datei kommt.
 - **Scannen**: „iPhone als Scanner verwenden“ (Integrationskamera) und für Kollegen die Handy-Scan-Seite über den Browser-Zugang

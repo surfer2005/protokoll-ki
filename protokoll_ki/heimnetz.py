@@ -46,6 +46,8 @@ FEHLVERSUCHE = 5
 SPERRE_S = 15 * 60
 MAX_JSON = 64 * 1024                         # Fragen, Anmeldung, Vorlesen
 MAX_TON = 8 * 1024 * 1024                    # Mikrofon: 2 Minuten WAV 16 kHz mono sind knapp 4 MB
+MAX_TEIL = 4 * 1024 * 1024                   # Besprechung im Browser: ein Stück (20 s Int16 16 kHz mono ≈ 640 KB)
+MAX_AUFNAHME_S = 4 * 3600                     # eine Aufnahme höchstens 4 Stunden
 MAX_SCAN = 40 * 1024 * 1024                  # Handy-Scan: mehrere Seiten JPEG (base64)
 MAX_FRAGE = 8000                             # Zeichen je Frage
 KENNWORT_MIN = 6
@@ -862,6 +864,9 @@ class HeimnetzDienst:
                 return self._opencv(h)
             if pfad == "/api/vorlagen" or pfad == "/api/protokolle" or pfad.startswith("/api/protokolle/"):
                 return self._protokolle_get(h, pfad)
+            m = re.fullmatch(r"/api/aufnahme/([0-9a-f]{16})", pfad)
+            if m:
+                return self._aufnahme_stand(h, m.group(1))
             return self._json(h, 404, {"fehler": "Nicht gefunden."})
         if methode != "POST":
             return self._json(h, 405, {"fehler": "Nicht erlaubt."})
@@ -895,6 +900,11 @@ class HeimnetzDienst:
             return self._umbenennen(h, zugang, m.group(1))
         if pfad == "/api/hoeren":
             return self._hoeren(h)
+        if pfad == "/api/aufnahme":
+            return self._aufnahme_start(h, zugang)
+        m = re.fullmatch(r"/api/aufnahme/([0-9a-f]{16})/(teil|ende|verwerfen)", pfad)
+        if m:
+            return self._aufnahme_schritt(h, zugang, m.group(1), m.group(2))
         return self._json(h, 404, {"fehler": "Nicht gefunden."})
 
     # ---------- Seiten ----------
@@ -1302,7 +1312,109 @@ def _erweitern():
         self.melden(f"Handy-Scan empfangen: {ziel.name}")
         self._json(h, 200, {"ok": True, "datei": ziel.name, "seiten": len(seiten)})
 
-    for f in (_seite_extra, _opencv, _protokolle_get, _protokolle_post, _scan):
+    # ---------- Besprechung im Browser aufnehmen (0.1.8, Peter 19.12.) ----------
+    # Der Browser nimmt mit dem Mikrofon DES GERÄTS auf und schickt alle 20 s ein Stück (Int16, 16 kHz, mono) — nichts bleibt im
+    # Speicher des Handys, eine abgerissene Verbindung kostet höchstens ein Stück. Der Mac schreibt laufend in aufnahmen/web-<id>.wav
+    # (derselbe Ordner wie die Aufnahmen der App: stürzt etwas ab, bietet die App „Abschrift nachholen“ an), nach „Ende“ schreibt
+    # Whisper ab, danach wird der Ton gelöscht (abschrift.py) — wie in der App. Zustimmung aller (§ 201 StGB) ist Pflicht.
+    def _aufnahmen(self) -> dict:
+        if not hasattr(self, "_web_aufnahmen"):
+            self._web_aufnahmen = {}
+            self._web_sperre = threading.Lock()
+        return self._web_aufnahmen
+
+    def _aufnahme_start(self, h, zugang: str) -> None:
+        from .aufnahme import WavSchreiber, ZUSTIMMUNG_FEHLT
+        if self._tls is None or not h.sicher:
+            return self._json(h, 403, {"fehler": "Aufnehmen nur über HTTPS (Einstellungen → Chat im Heimnetz)."})
+        d = self._json_body(h)
+        if d is None:
+            return
+        if d.get("zustimmung") is not True:
+            return self._json(h, 400, {"fehler": ZUSTIMMUNG_FEHLT})
+        if not self.hoerer_holen or self.werkbank is None:
+            return self._json(h, 503, {"fehler": "Spracherkennung (Whisper) ist auf diesem Mac nicht eingerichtet."})
+        a = self._aufnahmen()
+        with self._web_sperre:
+            if sum(1 for x in a.values() if x["stand"] == "aufnahme") >= 4:
+                return self._json(h, 429, {"fehler": "Es laufen schon mehrere Aufnahmen."})
+            aid = secrets.token_hex(8)
+            ordner = Path(self.werkbank.ordner) / "aufnahmen"
+            a[aid] = {"zugang": zugang, "stand": "aufnahme", "w": WavSchreiber(ordner / f"web-{aid}.wav"), "text": "", "fehler": "",
+                      "seit": time.time(), "info": ""}
+        self.melden(f"Browser: Aufnahme gestartet ({self._name(zugang) or 'ohne Anmeldung'})")
+        self._json(h, 200, {"id": aid})
+
+    def _aufnahme_holen(self, h, zugang: str, aid: str) -> dict | None:
+        x = self._aufnahmen().get(aid)
+        if not x or x["zugang"] != zugang:
+            self._json(h, 404, {"fehler": "Aufnahme nicht gefunden."}); return None
+        return x
+
+    def _aufnahme_schritt(self, h, zugang: str, aid: str, was: str) -> None:
+        x = self._aufnahme_holen(h, zugang, aid)
+        if x is None:
+            return
+        if was == "teil":
+            roh = self._body(h, MAX_TEIL)
+            if roh is None:
+                return
+            if x["stand"] != "aufnahme":
+                return self._json(h, 409, {"fehler": "Die Aufnahme ist schon beendet."})
+            with self._web_sperre:
+                x["w"].schreiben(roh[: len(roh) // 2 * 2])
+                sek = x["w"].sekunden()
+            if sek > MAX_AUFNAHME_S:
+                self._aufnahme_beenden(x)
+                return self._json(h, 409, {"fehler": "Höchstens 4 Stunden je Aufnahme — die Abschrift läuft."})
+            return self._json(h, 200, {"sekunden": int(sek)})
+        if self._json_body(h) is None:
+            return
+        if was == "verwerfen":
+            with self._web_sperre:
+                if x["stand"] == "aufnahme":
+                    x["w"].schliessen().unlink(missing_ok=True)
+                self._aufnahmen().pop(aid, None)
+            return self._json(h, 200, {"ok": True})
+        if x["stand"] == "aufnahme":
+            self._aufnahme_beenden(x)
+        self._json(h, 200, {"ok": True})
+
+    def _aufnahme_beenden(self, x: dict) -> None:
+        with self._web_sperre:
+            if x["stand"] != "aufnahme":
+                return
+            x["stand"] = "abschrift"
+            wav = x["w"].schliessen()
+        if x["w"].sekunden() < 1:
+            wav.unlink(missing_ok=True); x["stand"] = "fehler"; x["fehler"] = "Es kam kein Ton an."; return
+
+        def los():
+            from .abschrift import abschreiben
+            try:
+                x["text"] = abschreiben(wav, self.hoerer_holen().hoeren_datei, "de", lambda t: x.__setitem__("info", t))
+                x["stand"] = "fertig"
+                self.melden(f"Browser: Abschrift fertig ({int(x['w'].sekunden() // 60)} Min.)")
+            except Exception as ex:  # noqa: BLE001  — der Ton bleibt liegen, die App bietet „Abschrift nachholen“ an
+                x["stand"] = "fehler"; x["fehler"] = f"Abschrift ging nicht: {ex}"[:300]
+        threading.Thread(target=los, daemon=True).start()
+
+    def _aufnahme_stand(self, h, aid: str) -> None:
+        zugang = self._zugang(h)
+        if not zugang:
+            return self._json(h, 401, {"fehler": "Bitte anmelden."})
+        x = self._aufnahme_holen(h, zugang, aid)
+        if x is None:
+            return
+        self._json(h, 200, {"stand": x["stand"], "sekunden": int(x["w"].sekunden()), "text": x["text"], "fehler": x["fehler"],
+                            "info": x["info"]})
+        if x["stand"] in ("fertig", "fehler") and x.get("abgeholt"):
+            self._aufnahmen().pop(aid, None)              # zweimal abgeholt → weg (der Text steht dann im Notizfeld)
+        elif x["stand"] in ("fertig", "fehler"):
+            x["abgeholt"] = True
+
+    for f in (_seite_extra, _opencv, _protokolle_get, _protokolle_post, _scan, _aufnahmen, _aufnahme_start, _aufnahme_holen,
+              _aufnahme_schritt, _aufnahme_beenden, _aufnahme_stand):
         setattr(HeimnetzDienst, f.__name__, f)
 
 

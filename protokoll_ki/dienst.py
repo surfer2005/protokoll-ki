@@ -91,8 +91,33 @@ class Menueleiste:
         self.menue = QMenu()
         self.menue.aboutToShow.connect(self.bauen)
         self.tray.setContextMenu(self.menue)
+        # Mitteilungen (0.1.8, Peter 19.12.): neue Dateien „zu prüfen“ und Fristen — wie bei Hazel; ein Klick öffnet die Ablage.
+        # Die Menüleiste gibt es genau EINMAL (Dienst ODER Fenster), also kommt jede Mitteilung nur einmal.
+        self._zu_pruefen = len(ablage.z.vorschlaege())
+        self.tray.messageClicked.connect(lambda: self.aktion("ablage"))
+        from PySide6.QtCore import QTimer
+        self._fristen_uhr = QTimer(); self._fristen_uhr.timeout.connect(self.fristen_pruefen); self._fristen_uhr.start(10 * 60_000)
+        QTimer.singleShot(20_000, self.fristen_pruefen)
         self.auffrischen()
         self.tray.show()
+
+    def melden(self, titel: str, text: str) -> None:
+        from PySide6.QtWidgets import QSystemTrayIcon
+        try:
+            self.tray.showMessage(titel, text, QSystemTrayIcon.Information, 10_000)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def fristen_pruefen(self) -> None:
+        from . import ablage as ab
+        try:
+            neu = self.a.fristen_erinnern()
+        except Exception:  # noqa: BLE001
+            return
+        if len(neu) == 1:
+            self.melden("Frist", ab.frist_text(neu[0]))
+        elif neu:
+            self.melden("Fristen", f"{len(neu)} Fristen in den nächsten Tagen – z. B. " + ab.frist_text(neu[0]))
 
     def stand(self) -> dict:
         s = self.a.z.get("stand", {})
@@ -112,6 +137,11 @@ class Menueleiste:
 
     def auffrischen(self):
         s = self.stand()
+        n = int(s.get("vorschlaege") or 0)
+        if n > getattr(self, "_zu_pruefen", n):
+            neu = n - self._zu_pruefen
+            self.melden("Protokoll KI", f"{neu} {'Dokument' if neu == 1 else 'Dokumente'} zu prüfen – hier klicken, um sie anzusehen.")
+        self._zu_pruefen = n
         an = self.dienst_an_fn() and not self.a.pausiert()
         # liest die Ablage gerade, blinkt das Symbol (gefüllt ↔ Umriss), bis sie fertig ist (0.1.7, Peter 19.12.)
         arbeitet = bool(self.a.z.get("arbeitet", {}))
