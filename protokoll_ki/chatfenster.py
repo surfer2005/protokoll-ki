@@ -687,7 +687,7 @@ class ChatFenster(QWidget):
         except Exception:  # noqa: BLE001
             ok = False
         if ok:
-            self.hinweis.setText("Sprich jetzt – der Text erscheint im Feld. Fertig: Fn bzw. 🎤 drücken oder ins Feld klicken.")
+            self.hinweis.setText("Sprich jetzt – der Text erscheint im Feld. Fertig: 🎤-Taste (F5) noch einmal drücken oder ins Feld klicken.")
             return True
         self.hinweis.setText("Diktat von macOS ist aus – Systemeinstellungen → Tastatur → Diktat einschalten (oder unter Einstellungen → "
                              "Chat & Stimme „Whisper“ wählen).")

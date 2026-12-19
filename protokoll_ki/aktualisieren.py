@@ -12,11 +12,11 @@ import json
 import shutil
 import subprocess
 import tempfile
-import urllib.request
 from pathlib import Path
 
 from . import __version__
 
+AGENT = "Protokoll-KI"
 API = "https://api.github.com/repos/surfer2005/protokoll-ki/releases/latest"
 
 
@@ -36,7 +36,14 @@ def neueste(holen=None) -> dict:
     """→ {version, zip_url, sha256, groesse, seite} der neuesten Veröffentlichung."""
     from . import netzwache
     with netzwache.freigabe("Nach neuer Version suchen", "Update"):
-        roh = holen(API) if holen else urllib.request.urlopen(urllib.request.Request(API, headers={"User-Agent": "Protokoll-KI"}), timeout=20).read()
+        if holen:
+            roh = holen(API)
+        else:                     # requests bringt die Zertifikate mit (certifi) — urllib fand sie in der gebauten App nicht (Peter 19.12.)
+            import requests
+            r = requests.get(API, headers={"User-Agent": AGENT, "Accept": "application/vnd.github+json"}, timeout=20)
+            if r.status_code != 200:
+                raise UpdateFehler(f"GitHub antwortet mit {r.status_code}.")
+            roh = r.content
     d = json.loads(roh)
     z = next((a for a in d.get("assets", []) if a.get("name", "").endswith(".zip")), None)
     if not z:
@@ -56,13 +63,14 @@ def laden(info: dict, fortschritt=lambda p: None) -> Path:
     zipf = tmp / "neu.zip"
     h = hashlib.sha256()
     with netzwache.freigabe("Neue Version laden", "Update"):
-        with urllib.request.urlopen(urllib.request.Request(info["zip_url"], headers={"User-Agent": "Protokoll-KI"}), timeout=60) as r, \
-                open(zipf, "wb") as f:
+        import requests
+        with requests.get(info["zip_url"], headers={"User-Agent": AGENT}, timeout=60, stream=True) as r, open(zipf, "wb") as f:
+            if r.status_code != 200:
+                raise UpdateFehler(f"Laden ging nicht (GitHub antwortet mit {r.status_code}).")
             gesamt, n = info.get("groesse") or 0, 0
-            while True:
-                b = r.read(1 << 20)
+            for b in r.iter_content(1 << 20):
                 if not b:
-                    break
+                    continue
                 f.write(b); h.update(b); n += len(b)
                 if gesamt:
                     fortschritt(min(99, n * 100 // gesamt))

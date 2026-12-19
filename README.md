@@ -79,3 +79,7 @@ openpyxl (MIT), watchdog (Apache), pyobjc (MIT), OpenCV.js (Apache). Modelle: Qw
 Der Code von Protokoll KI steht unter der MIT-Lizenz (`LICENSE`). Mitgelieferte Bibliotheken behalten ihre eigene Lizenz –
 PySide6/Qt (LGPL 3.0) und num2words (LGPL 2.1) liegen in der App als austauschbare Dateien. Übersicht, Quellen und
 Austausch: `DRITTANBIETER.md`, Lizenztexte in `LIZENZEN/` (in der App unter `Contents/Resources/LIZENZEN/`).
+- **0.1.9:** Mails ablegen über die Fläche „Mail oder Datei hierher ziehen“ unten in der Seitenleiste (Apple Mail und Outlook über das
+  File-Promise von macOS, Dateien aus dem Finder); „Markierte Mail ablegen“ (AppleScript) entfernt. Diktat-Hinweis F5, Arten brechen um,
+  Protokoll ohne „nichts Neues“, Knopf „Eingangsordner …“ nur noch in den Einstellungen. Webseite: Diktieren mit dem Gerät (iPhone: 🎤 der
+  Tastatur, Windows: Windows-Taste + H, Mac: 🎤-Taste F5) + eigenes Mikrofon als „genau“.

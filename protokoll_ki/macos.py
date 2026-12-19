@@ -286,3 +286,40 @@ def in_papierkorb(pfad: Path) -> Path | None:
     if not ok:
         raise OSError(str(err.localizedDescription()) if err else "Papierkorb nicht möglich")
     return Path(str(ziel.path())) if ziel else None
+
+
+_AKTIV: list = []
+
+
+def versprochene_dateien(ziel: Path, fertig) -> int:
+    """Aus Mail/Outlook gezogene Mails (0.1.9, Peter 19.12.): diese Programme geben beim Ziehen keine Datei, sondern ein „File-Promise“ —
+    die Datei entsteht erst, wenn das Ziel sie anfordert (so wie beim Ziehen in den Finder). Qt nimmt das nicht an; hier holen wir sie
+    über AppKit (NSFilePromiseReceiver) vom Zieh-Pasteboard. Nur während des Ablegens aufrufen. → Zahl der versprochenen Dateien;
+    `fertig(pfad | None, fehler)` kommt je Datei aus einem fremden Faden (Aufrufer reicht es per Signal weiter)."""
+    _nur_mac()
+    from AppKit import NSFilePromiseReceiver, NSPasteboard
+    from Foundation import NSOperationQueue, NSURL
+    try:
+        from AppKit import NSPasteboardNameDrag
+    except ImportError:                                        # ältere Bezeichnung
+        from AppKit import NSDragPboard as NSPasteboardNameDrag
+    pb = NSPasteboard.pasteboardWithName_(NSPasteboardNameDrag)
+    empfaenger = pb.readObjectsForClasses_options_([NSFilePromiseReceiver], None) or []
+    if not empfaenger:
+        return 0
+    Path(ziel).mkdir(parents=True, exist_ok=True)
+    url = NSURL.fileURLWithPath_isDirectory_(str(ziel), True)
+    q = NSOperationQueue.alloc().init()
+    _AKTIV.append((q, empfaenger))                             # bis die Dateien da sind, nicht vom Aufräumen erfassen lassen
+    del _AKTIV[:-8]
+    n = 0
+
+    def leser(datei_url, fehler):
+        if fehler is not None or datei_url is None:
+            fertig(None, str(fehler.localizedDescription()) if fehler is not None else "keine Datei")
+        else:
+            fertig(Path(str(datei_url.path())), "")
+    for r in empfaenger:
+        n += max(1, len(r.fileNames() or []))
+        r.receivePromisedFilesAtDestination_options_operationQueue_reader_(url, {}, q, leser)
+    return n

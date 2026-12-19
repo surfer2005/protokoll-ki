@@ -176,6 +176,12 @@ class EinstellungenSeite(QWidget):
         v.addWidget(k)
         k, kv = karte("Vorlesen")
         kv.addWidget(QLabel("Stimme: Männerstimme (Qwen3-TTS) – fest, wie in KAI KI"))
+        # 0.1.9 (Peter 19.12.: „ich sehe gar nichts von einer aufgenommenen Stimme“): sichtbar machen, woher die Stimme kommt
+        from . import sprecher_qwen
+        da = sprecher_qwen.mitgeliefert() is not None
+        kv.addWidget(leise("Stimmprobe: " + ("mitgeliefert ✓ – dieselbe Aufnahme wie auf dem Mac mini (KAI-Videos), deshalb klingt die Stimme "
+                                              "immer gleich. Der „Stimmentwurf“ wird dafür nicht gebraucht." if da else
+                                              "fehlt in dieser Fassung – die App erzeugt die Stimme mit dem Stimmentwurf.")))
         zz, self.stimme_sch, _ = schalter_zeile("Stimme geladen halten", "An: die Stimme bleibt geladen, der erste Satz kommt sofort. Aus: sie lädt beim "
                                                 "ersten Vorlesen (dauert etwas) und gibt den Speicher 15 Minuten danach frei.", self.cfg.get("vorlesen_vorladen") is True,
                                                 lambda an: self._setzen(vorlesen_vorladen=an))

@@ -485,7 +485,8 @@ class Ablage:
         finally:
             self._durchsehen_laeuft = False
             self.z.set("arbeitet", {}); self._stand_still()
-        self.melden(f"{eingang.get('name')} durchgesehen: {n} neu" if n else f"{eingang.get('name')} durchgesehen: nichts Neues")
+        if n:      # „nichts Neues“ nicht ins Protokoll (Peter 19.12.: alle 3 s eine Zeile) — „durchgesehen um …“ steht oben auf der Seite
+            self.melden(f"{eingang.get('name')} durchgesehen: {n} neu")
         return n
 
 

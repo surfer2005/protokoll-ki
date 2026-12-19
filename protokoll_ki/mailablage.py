@@ -1,12 +1,11 @@
 """Mails ablegen (0.1.8, Peter 19.12.): der Chef entscheidet selbst, WELCHE Mail aufgehoben wird — er zieht sie ins Fenster bzw. in
-den Posteingang oder drückt „Markierte Mail ablegen“ (Apple Mail und Outlook). Die App macht daraus EIN PDF der Mail (Kopf + Text) und
+den Posteingang bzw. auf die Fläche in der Seitenleiste (0.1.9; aus Apple Mail und Outlook über das File-Promise von macOS). Die App macht daraus EIN PDF der Mail (Kopf + Text) und
 legt jeden Anhang als eigene Datei daneben; danach läuft alles wie bei jedem anderen Dokument (Kategorie, Verlauf, Rückgängig).
 
 Kein Postfach-Zugang, kein Kennwort: nur was hineingezogen oder markiert wird."""
 from __future__ import annotations
 
 import re
-import subprocess
 from datetime import datetime
 from email import policy
 from email.parser import BytesParser
@@ -139,53 +138,3 @@ def zerlegen(datei: Path, ziel_ordner: Path) -> list[Path]:
         p.write_bytes(daten)
         raus.append(p)
     return raus
-
-
-# ---------- Markierte Mail holen (AppleScript) ----------
-APPLE_MAIL = '''tell application "Mail"
-  set sel to selection
-  set n to 0
-  repeat with m in sel
-    set n to n + 1
-    set f to POSIX file ("{ziel}/mail-" & n & ".eml")
-    set q to open for access f with write permission
-    set eof q to 0
-    write (source of m) to q as «class utf8»
-    close access q
-  end repeat
-  return n
-end tell'''
-
-OUTLOOK = '''tell application "Microsoft Outlook"
-  set sel to selected objects
-  set n to 0
-  repeat with m in sel
-    if class of m is incoming message or class of m is outgoing message then
-      set n to n + 1
-      save m in (POSIX file ("{ziel}/outlook-" & n & ".eml"))
-    end if
-  end repeat
-  return n
-end tell'''
-
-
-def markierte_holen(ziel_ordner: Path, programm: str) -> list[Path]:
-    """Die in Apple Mail bzw. Outlook markierten Mails als .eml in den Zielordner (Zwischenordner) → Liste der Dateien."""
-    vorher = set(Path(ziel_ordner).glob("*.eml"))
-    skript = (APPLE_MAIL if programm == "mail" else OUTLOOK).replace("{ziel}", str(ziel_ordner))
-    r = subprocess.run(["osascript", "-e", skript], capture_output=True, text=True, timeout=120)
-    if r.returncode != 0:
-        fehler = (r.stderr or "").strip()
-        if programm == "outlook" and ("-1708" in fehler or "-2741" in fehler or "versteht" in fehler or "understand" in fehler):
-            raise RuntimeError("Das neue Outlook lässt sich nicht fernsteuern — bitte die Mail ins Fenster von Protokoll KI ziehen "
-                               "(oder in den Posteingang-Ordner im Finder).")
-        if "-1743" in fehler or "nicht berechtigt" in fehler or "not authorized" in fehler:
-            raise RuntimeError("macOS erlaubt Protokoll KI den Zugriff noch nicht — Systemeinstellungen → Datenschutz & Sicherheit → "
-                               "Automation → Protokoll KI → Mail bzw. Outlook einschalten.")
-        raise RuntimeError(fehler or "Die Mail konnte nicht geholt werden.")
-    return sorted(set(Path(ziel_ordner).glob("*.eml")) - vorher)
-
-
-def programm_laeuft(name: str) -> bool:
-    r = subprocess.run(["pgrep", "-xq", name], capture_output=True)
-    return r.returncode == 0

@@ -202,7 +202,6 @@ class Fenster(QMainWindow):
         self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
         self.ablage_seite.zum_scannen.connect(lambda: self.zeigen("scan"))
         i_abl = self.einst.reiter.insertTab(self.einst.reiter.count() - 1, rollen(self.ablage_seite.einrichtung), "Ablage")   # vor „Allgemein“
-        self.ablage_seite.zur_einrichtung.clicked.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(i_abl)))
         self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
         self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(2)))
         self.einst.aussehen_gewaehlt.connect(self.aussehen)
@@ -212,8 +211,11 @@ class Fenster(QMainWindow):
         self.einst.modell_geaendert.connect(lambda: self.engine_holen())
         self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
         self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
-        # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage
+        # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage; dazu die Fläche in der Seitenleiste (0.1.9, Peter 19.12.)
         self.setAcceptDrops(True)
+        from .ablegeflaeche import AblegeFlaeche
+        self.ablegeflaeche = AblegeFlaeche(lambda mime: (self.zeigen("ablage"), self.ablage_seite.hineinziehen(mime))[1])
+        self.haupt.unten_zusatz(self.ablegeflaeche)
         # Einrichtung beim ersten Start (0.1.8): noch kein Eingangsordner und nicht „Später“ gewählt
         if QApplication.platformName() != "offscreen" and not self.ablage.z.eingaenge() and not self.cfg.get("einrichtung_spaeter"):
             QTimer.singleShot(700, self.erste_einrichtung)
@@ -232,11 +234,10 @@ class Fenster(QMainWindow):
         self._beobachten_wenn_noetig(); self._menueleiste(); self.ablage_seite.auffrischen(); self.zeigen("ablage")
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls():
-            e.acceptProposedAction()
+        e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.zeigen("ablage"); self.ablage_seite.hineinziehen(list(e.mimeData().urls()))
+        self.zeigen("ablage"); self.ablage_seite.hineinziehen(e.mimeData())
 
     def zeigen(self, key: str):
         self.haupt.setCurrentIndex(self.seiten[key])
@@ -249,6 +250,8 @@ class Fenster(QMainWindow):
         self.haupt.symbole_auffrischen(modus)
         self.chat.aussehen_auffrischen()
         self.neu.stepper_zeichnen()
+        if getattr(self, 'ablegeflaeche', None):
+            self.ablegeflaeche._stil(False)
         if speichern_:
             self.cfg["aussehen"] = modus; speichern(self.cfg)
         return name
@@ -351,6 +354,10 @@ class Fenster(QMainWindow):
 
 
 def main():
+    if "--update-pruefen" in sys.argv:             # Bau-Prüfung (Peter 19.12.): erreicht „Nach neuer Version suchen“ GitHub in der FERTIGEN App?
+        from .aktualisieren import neueste
+        print("Update-Prüfung: ok", neueste()["version"])
+        return
     if "--dienst" in sys.argv:
         from .dienst import main_dienst
         main_dienst()

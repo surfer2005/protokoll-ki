@@ -186,7 +186,9 @@ def test_einrichtung_hineinziehen_fristen_hilfe(fenster, tmp_path):
     f.ablage.modell_holen = lambda: M()
     q = tmp_path / "Bescheid.pdf"; _pdf_mit_text(q, "Finanzamt Konstanz\nEinkommensteuerbescheid 2025\nEinspruch bis 10.01.2027")
     vorher = len(f.ablage.z.verlauf())
-    f.dropEvent(type("E", (), {"mimeData": lambda self: type("M", (), {"urls": lambda s: [QUrl.fromLocalFile(str(q))]})()})())
+    from PySide6.QtCore import QMimeData
+    mi = QMimeData(); mi.setUrls([QUrl.fromLocalFile(str(q))])
+    f.dropEvent(type("E", (), {"mimeData": lambda self: mi})())
     ok = warten(app, lambda: len(f.ablage.z.verlauf()) == vorher + 1, 10)
     assert ok, (f.ablage.z.get("protokoll", [])[:5], f.ablage.z.vorschlaege()[:1])
     h = f.ablage.z.verlauf()[0]
@@ -194,3 +196,33 @@ def test_einrichtung_hineinziehen_fristen_hilfe(fenster, tmp_path):
     f.ablage_seite.auffrischen(); app.processEvents()
     assert f.ablage_seite.reiter.tabText(1).startswith("Fristen (")
     assert any(f.ablage_seite.fr.item(i, 1).text().startswith("Steuer") for i in range(f.ablage_seite.fr.rowCount()))
+
+
+def test_ablegeflaeche_in_der_seitenleiste(fenster, tmp_path):
+    """0.1.9: Fläche „Mail oder Datei hierher ziehen“ unten in der Seitenleiste; eine .eml aus dem Finder → Mail-PDF + Anhang abgelegt."""
+    import json
+    from PySide6.QtCore import QMimeData, QUrl
+    from test_ablage import _pdf_mit_text
+    from email.message import EmailMessage
+    f, app = fenster
+    assert f.ablegeflaeche.isVisibleTo(f) and f.ablegeflaeche.parent() is f.haupt.leiste
+    assert not hasattr(f.ablage_seite, "mail_knopf")
+
+    class M:
+        def bereit(self): return True
+        def json_fragen(self, s, t, max_tokens=300):
+            return json.dumps({"art": "Mail" if "E-Mail" in t else "Rechnung", "absender": "Allianz", "datum": "18.12.2026", "nummer": "",
+                               "betrag": "", "sicher": 95, "wie": "Test", "ziel": "", "frist": ""})
+    f.ablage.modell_holen = lambda: M()
+    anhang = tmp_path / "r.pdf"; _pdf_mit_text(anhang, "Allianz\nRechnung 2027")
+    m = EmailMessage(); m["From"] = "Allianz <service@allianz.de>"; m["To"] = "chef@example.de"; m["Subject"] = "Beitrag 2027"
+    m["Date"] = "Fri, 18 Dec 2026 10:00:00 +0100"; m.set_content("Anbei die Rechnung.")
+    m.add_attachment(anhang.read_bytes(), maintype="application", subtype="pdf", filename="Rechnung.pdf")
+    eml = tmp_path / "beitrag.eml"; eml.write_bytes(bytes(m))
+    f.ablage.z.set("eingaenge", [{**f.ablage.z.eingaenge()[0], "auto": True}] if f.ablage.z.eingaenge() else [])
+    vorher = len(f.ablage.z.verlauf()) + len(f.ablage.z.vorschlaege())
+    mime = QMimeData(); mime.setUrls([QUrl.fromLocalFile(str(eml))])
+    assert f.ablage_seite.hineinziehen(mime) == 1
+    ok = warten(app, lambda: len(f.ablage.z.verlauf()) + len(f.ablage.z.vorschlaege()) >= vorher + 2, 15)
+    assert ok, (f.ablage.z.get("protokoll", [])[:6], f.ablage.z.eingaenge())
+    assert eml.exists()                                                     # Original bleibt, wo es war

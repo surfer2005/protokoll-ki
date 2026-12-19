@@ -66,6 +66,8 @@ jobs:
         run: |
           "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --pruefen | tee start.log
           grep -q "Start-Prüfung: ok" start.log
+          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --update-pruefen | tee update.log
+          grep -q "Update-Prüfung: ok" update.log
       - name: Pakete (ZIP und DMG)
         run: |
           ditto -c -k --keepParent "dist/Protokoll KI.app" "Protokoll-KI-macOS-${VERSION}.zip"

@@ -40,6 +40,7 @@ class Hauptbereich(QWidget):
         self.nav = self._navliste(); lv.addWidget(self.nav)
         # darunter: Gespräche des Chats (zusatz()), sonst freier Raum
         self.mitte = QVBoxLayout(); self.mitte.setContentsMargins(0, 10, 0, 0); lv.addLayout(self.mitte, 1)
+        self.unten = QVBoxLayout(); self.unten.setContentsMargins(4, 6, 4, 6); lv.addLayout(self.unten)   # z. B. „Mail hierher ziehen“
         trenner = QFrame(); trenner.setObjectName("trenner"); trenner.setFixedHeight(1); lv.addWidget(trenner)
         # Stand der KI (Punkt + kurzer Text)
         st = QHBoxLayout(); st.setSpacing(6)
@@ -109,6 +110,10 @@ class Hauptbereich(QWidget):
             hoehe = sum(max(n.sizeHintForRow(i), n.visualItemRect(n.item(i)).height(), 30) for i in range(n.count()))
             n.setFixedHeight(hoehe + 2 * n.frameWidth() + 4 * n.count() if n.count() else 0)
             n.scrollToTop()
+
+    def unten_zusatz(self, w: QWidget) -> None:
+        """Ein Bereich unten in der Seitenleiste, über dem Stand der KI (0.1.9: Ablegefläche für Mails und Dateien)."""
+        self.unten.addWidget(w)
 
     def zusatz(self, w: QWidget) -> None:
         """Ein Bereich unter den Seiten (die Gesprächsliste des Chats)."""

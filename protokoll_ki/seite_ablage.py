@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QMenu, QToolButton, QWidget)
+                               QWidget)
 
 from .ui_gemeinsam import brechbar
 from . import ablage as ab
@@ -20,6 +20,7 @@ from .seite_protokolle import karte, leise
 class AblageSeite(QWidget):
     zum_scannen = Signal()
     eingaenge_geaendert = Signal()
+    _versprochen = Signal(str, str)          # (Pfad, Fehler) — aus Mail/Outlook gezogene Mail, aus dem Faden von macOS
 
     def __init__(self, ablage, wer: str = ""):
         super().__init__()
@@ -40,14 +41,7 @@ class AblageSeite(QWidget):
         kopf = QHBoxLayout()
         self.kurz = leise(""); self.kurz.setWordWrap(True); kopf.addWidget(self.kurz, 1)
         s = QPushButton("Scannen …"); s.clicked.connect(self.zum_scannen.emit); kopf.addWidget(s)
-        # Mail ablegen (0.1.8): die in Apple Mail bzw. Outlook markierte(n) Mail(s) holen — oder Mails ins Fenster ziehen
-        self.mail_knopf = QToolButton(); self.mail_knopf.setText("Markierte Mail ablegen"); self.mail_knopf.setPopupMode(QToolButton.InstantPopup)
-        mm = QMenu(self.mail_knopf)
-        mm.addAction("aus Apple Mail", lambda: self.mail_holen("mail")); mm.addAction("aus Outlook", lambda: self.mail_holen("outlook"))
-        self.mail_knopf.setMenu(mm); self.mail_knopf.setToolTip("Die gerade markierte(n) Mail(s) als PDF ablegen, jeden Anhang einzeln. "
-                                                                  "Oder: Mail einfach in dieses Fenster ziehen.")
-        kopf.addWidget(self.mail_knopf)
-        self.zur_einrichtung = QPushButton("Eingangsordner …"); kopf.addWidget(self.zur_einrichtung)
+
         v.addLayout(kopf)
         self.reiter = QTabWidget(); v.addWidget(self.reiter, 1)
         self.vs = QWidget(); self.vs_lay = QVBoxLayout(self.vs)
@@ -79,6 +73,7 @@ class AblageSeite(QWidget):
                            "„In Kalender“ legt einen Termin mit Erinnerung drei Tage vorher an (Kalender bzw. Outlook fragt nach)."))
         self.reiter.insertTab(1, fw, "Fristen")
         self.setAcceptDrops(True)
+        self._versprochen.connect(self._versprochen_da)
         self.uhr = QTimer(self); self.uhr.timeout.connect(self.auffrischen_wenn_geaendert); self._stand = None
 
     # ---------- Eingänge ----------
@@ -294,7 +289,7 @@ class AblageSeite(QWidget):
         z = QHBoxLayout(); z.addWidget(QLabel("Ablageordner (Ziel)")); self.basis = QLineEdit(); self.basis.editingFinished.connect(self._basis)
         w = QPushButton("Ordner wählen …"); w.clicked.connect(self._basis_waehlen); z.addWidget(self.basis, 1); z.addWidget(w); kv.addLayout(z)
         v.addWidget(k)
-        k, kv = karte("Arten"); kv.addWidget(QLabel(" · ".join(ab.ARTEN))); kv.addWidget(leise("Diese Arten erkennt die KI.")); v.addWidget(k)
+        k, kv = karte("Arten"); arten = QLabel(" · ".join(ab.ARTEN)); arten.setWordWrap(True); kv.addWidget(arten); kv.addWidget(leise("Diese Arten erkennt die KI.")); v.addWidget(k)
         v.addStretch()
 
     def _regeln_zeigen(self):
@@ -423,49 +418,49 @@ class AblageSeite(QWidget):
                     self.a.melden(f"{d.name}: {ex}")
         threading.Thread(target=los, daemon=True).start()
 
-    def mail_holen(self, programm: str):
-        from . import mailablage
-        import sys
-        if sys.platform != "darwin":
-            QMessageBox.information(self, "Mail ablegen", "Geht nur auf dem Mac."); return
-        ordner = self.a.z.o / "mailimport" / time.strftime("%Y%m%d-%H%M%S"); ordner.mkdir(parents=True, exist_ok=True)
-        try:
-            neu = mailablage.markierte_holen(ordner, programm)
-        except Exception as ex:  # noqa: BLE001
-            QMessageBox.warning(self, "Mail ablegen", str(ex)); return
-        if not neu:
-            QMessageBox.information(self, "Mail ablegen", f"In {'Apple Mail' if programm == 'mail' else 'Outlook'} ist keine Mail markiert."); return
-        self.a.melden(f"{len(neu)} Mail(s) aus {'Apple Mail' if programm == 'mail' else 'Outlook'} geholt – werden abgelegt")
-        self._im_hintergrund(neu)
-
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls():
-            e.acceptProposedAction()
+        e.acceptProposedAction()
 
     def dropEvent(self, e):
-        self.hineinziehen([u for u in e.mimeData().urls()])
+        self.hineinziehen(e.mimeData())
 
-    def hineinziehen(self, urls) -> None:
-        """Ins Fenster gezogen: Dateien (auch .eml/.msg) → abgelegt; eine Mail direkt aus Apple Mail (message:-Adresse) → die markierte
-        Mail wird geholt (beim Ziehen ist sie markiert)."""
+    def hineinziehen(self, mime) -> int:
+        """Hineingezogen (Seitenleiste „Mail oder Datei hierher ziehen“ oder irgendwo ins Fenster, 0.1.9): Dateien aus dem Finder (auch
+        .eml/.msg) als Kopie, Mails direkt aus Apple Mail oder Outlook über das File-Promise von macOS (macos.versprochene_dateien —
+        derselbe Weg wie beim Ziehen in den Finder). Alles landet im Zwischenordner und wird wie jedes Dokument abgelegt. → Anzahl."""
         import shutil as _sh
-        dateien, apple = [], False
+        import sys
         ordner = self.a.z.o / "mailimport" / time.strftime("%Y%m%d-%H%M%S"); ordner.mkdir(parents=True, exist_ok=True)
-        for u in urls:
-            if u.scheme() == "message":
-                apple = True
-            elif u.isLocalFile():
+        dateien = []
+        for u in (mime.urls() if mime.hasUrls() else []):
+            if u.isLocalFile():
                 p = Path(u.toLocalFile())
                 if p.is_file() and p.suffix.lower() in ab.DATEITYPEN:
                     ziel = ordner / p.name; _sh.copy2(p, ziel); dateien.append(ziel)   # Kopie — das Original bleibt, wo es war
-        if apple:
-            self.mail_holen("mail")
+        versprochen = 0
+        if not dateien and sys.platform == "darwin":
+            from . import macos
+            try:
+                versprochen = macos.versprochene_dateien(ordner, lambda p, f: self._versprochen.emit(str(p or ""), f))
+            except Exception as ex:  # noqa: BLE001
+                QMessageBox.warning(self, "Ablegen", f"Die Mail ließ sich nicht übernehmen: {ex}"); return 0
         if dateien:
             self.a.melden(f"{len(dateien)} Datei(en) hineingezogen – werden abgelegt")
             self._im_hintergrund(dateien)
-        if not apple and not dateien:
-            QMessageBox.information(self, "Ablegen", "Damit kann die App nichts anfangen. Mails aus Outlook: Mail markieren und "
-                                    "„Markierte Mail ablegen → aus Outlook“ drücken.")
+        elif versprochen:
+            self.a.melden(f"{versprochen} Mail(s) hineingezogen – werden geholt und abgelegt")
+        else:
+            QMessageBox.information(self, "Ablegen", "Damit kann die App nichts anfangen. Mails aus Apple Mail oder Outlook und Dateien aus "
+                                    "dem Finder lassen sich hierher ziehen.")
+        return len(dateien) + versprochen
+
+    def _versprochen_da(self, pfad: str, fehler: str) -> None:
+        if not pfad:
+            self.a.melden(f"Mail kam nicht an: {fehler or 'unbekannt'}"); return
+        p = Path(pfad)
+        if p.suffix.lower() not in ab.DATEITYPEN:
+            self.a.melden(f"{p.name}: diese Art Datei kann die App nicht ablegen"); return
+        self._im_hintergrund([p])
 
     def auffrischen(self):
         self._fristen_zeigen(); self._kurz_zeigen(); self._eingaenge_zeigen(); self._vorschlaege_zeigen(); self._verlauf_zeigen(); self._regeln_zeigen(); self._protokoll_zeigen()

@@ -267,14 +267,26 @@ __NAVCSS__
   // ---------- Chat ----------
   function zeigeChat() {
     $('#anmelden').hidden = true; $('#chat').hidden = false
-    $('#mikro').hidden = !stand.mikro
+    // Diktat des Geräts (0.1.9, Peter 19.12. — gleiche Regel wie client/src/diktat.js in KAI): iPhone/iPad/Android nur das 🎤 der
+    // Tastatur (kein eigener Knopf), Windows/Mac Hinweis aufs eingebaute Diktat + eigener Knopf als „genau“ (Whisper auf dem Mac)
+    var D = diktatDesGeraets()
+    $('#mikro').hidden = !stand.mikro || !D.eigenesMikro
+    $('#mikro').title = 'Genau diktieren (Whisper auf dem Mac) – für längere oder schwierige Texte'
+    $('#frage').placeholder = D.hinweis ? 'Frage stellen … · ' + D.hinweis : 'Frage stellen …'
     var fuss = $('#fuss')
     if (stand.anmeldung === 'ohne') fuss.textContent = 'Ohne Anmeldung — für alle im WLAN.'
     else { fuss.innerHTML = 'Angemeldet als <b>' + esc(stand.name) + '</b> · <a id="abmelden" role="button" tabindex="0">Abmelden</a>'
       $('#abmelden').addEventListener('click', abmelden) }
-    if (!stand.mikro && !$('#hinweis').textContent) hinweis('Sprechen: Diktieren des Geräts nutzen (Mikrofon auf der Tastatur).')
+    if (!stand.mikro && D.eigenesMikro && !$('#hinweis').textContent) hinweis('Genau diktieren (Whisper) geht nur über HTTPS – sonst das Diktat des Geräts nutzen.')
     $('#rechnet').textContent = 'Rechnet auf: ' + stand.rechner + ' · ' + stand.quelle
     listeLaden(); zeichnen()
+  }
+  function diktatDesGeraets() {
+    var u = navigator.userAgent, ipad = /Macintosh/.test(u) && (navigator.maxTouchPoints || 0) > 1
+    if (/iPhone|iPad|iPod|Android/.test(u) || ipad) return { hinweis: 'Diktieren: 🎤 auf der Tastatur', eigenesMikro: false }
+    if (/Windows/.test(u)) return { hinweis: 'Diktieren: Windows-Taste + H', eigenesMikro: true }
+    if (/Macintosh|Mac OS X/.test(u)) return { hinweis: 'Diktieren: 🎤-Taste (F5)', eigenesMikro: true }
+    return { hinweis: '', eigenesMikro: true }
   }
   function abmelden() { api('/api/abmelden', { method: 'POST' }).then(function () { gid = null; nachrichten = []; laden() }) }
   // ---------- Chats: Liste, Suche, ⋯ mit Umbenennen und Löschen (0.1.37, wie in der App) ----------
@@ -773,7 +785,7 @@ tr.klick{cursor:pointer}.pill{border-radius:20px;padding:1px 9px;font-size:12px}
    <button class="knopf" id="aufweg" type="button" hidden>Verwerfen</button>
    <span class="klein" id="aufzeit"></span></p>
   <p class="klein" id="aufhinweis"></p></div>
- <label>Notizen / Abschrift<textarea id="text" rows="7" placeholder="Notizen eintippen oder mit der Diktierfunktion der Tastatur sprechen"></textarea></label>
+ <label>Notizen / Abschrift<textarea id="text" rows="7" placeholder="Notizen eintippen oder diktieren (iPhone: 🎤 auf der Tastatur · Windows: Windows-Taste + H · Mac: 🎤-Taste F5)"></textarea></label>
  <p><button class="knopf prim" id="erstellen">Entwurf erstellen</button> <span class="klein" id="kis"></span></p></div>
  <div class="karte"><b>Meine Protokolle</b><table><thead><tr><th>Datum</th><th>Titel</th><th>Vorlage</th><th>Stand</th></tr></thead><tbody id="tab"></tbody></table></div></div>
 <div id="detail" hidden><p><button class="knopf" id="zurliste">← Zur Liste</button></p>

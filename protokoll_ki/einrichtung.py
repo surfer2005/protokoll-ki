@@ -63,8 +63,8 @@ def anwenden(ablage, w: dict, dienst_setzen=None) -> None:
 SO_GEHTS = [
     ("Dokument ablegen", "PDF, Foto, Word, Excel … in den Posteingang legen (Finder) — die App liest es, benennt es um und legt es in die "
                          "Ablage. Was sie nicht sicher erkennt, steht unter Ablage → „Zu prüfen“."),
-    ("Mail ablegen", "Mail ins Fenster ziehen — oder in Apple Mail/Outlook markieren und Ablage → „Markierte Mail ablegen“. Die Mail wird "
-                     "ein PDF, jeder Anhang eine eigene Datei."),
+    ("Mail ablegen", "Mail aus Apple Mail oder Outlook auf die Fläche „Mail oder Datei hierher ziehen“ unten in der Seitenleiste ziehen "
+                     "(oder irgendwo ins Fenster). Die Mail wird ein PDF, jeder Anhang eine eigene Datei, alles wird abgelegt."),
     ("Zu prüfen", "Ablage → „Zu prüfen“: Ziel ansehen, „Ablegen“ oder „Ziel ändern“. Eine Mitteilung meldet neue Dokumente."),
     ("Protokoll aus dem Chat", "Im Chat erzählen oder aufnehmen (● Aufnehmen), dann „Protokoll erstellen“ — oder „Mail-Notiz erstellen“."),
     ("Fristen", "Zahlungsziele und Fristen liest die App mit. Ablage → „Fristen“, eine Woche vorher kommt eine Mitteilung; „In Kalender“ "
