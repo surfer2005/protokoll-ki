@@ -20,6 +20,7 @@ from .heimnetz import HeimnetzDienst
 from .lader import Lader
 from .modellliste import ModellListe
 from .ui_gemeinsam import Hauptbereich, seite
+from .seite_einstellungen import rollen
 from .werkbank import Werkbank
 
 NAV = {"de": {"chat": "Chat", "liste": "Protokolle", "ablage": "Ablage", "scan": "Scannen", "neu": "Neues Protokoll", "vorlagen": "Vorlagen",
@@ -174,7 +175,7 @@ class Fenster(QMainWindow):
         self.seiten = {}
         for key, w, unten in (("chat", seite("", "", self.chat, rollen=False, breite=1100), False),
                               ("liste", seite(n["liste"], "", self.liste, rollen=False, breite=1100), False),
-                              ("ablage", seite(n["ablage"], "", self.ablage_seite, breite=1000), False),
+                              ("ablage", seite(n["ablage"], "", self.ablage_seite, rollen=False, breite=1000), False),
                               ("scan", seite(n["scan"], "", self.scan, breite=1000), False),
                               ("neu", seite(n["neu"], "", self.neu, rollen=False, breite=1300), False),
                               ("vorlagen", seite(n["vorlagen"], "", self.vorlagen, rollen=False), False),
@@ -195,6 +196,8 @@ class Fenster(QMainWindow):
         self.neu.zum_chat.connect(lambda: (self.neu.herkunft_setzen(None), self.zeigen("chat")))
         self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
         self.ablage_seite.zum_scannen.connect(lambda: self.zeigen("scan"))
+        i_abl = self.einst.reiter.insertTab(self.einst.reiter.count() - 1, rollen(self.ablage_seite.einrichtung), "Ablage")   # vor „Allgemein“
+        self.ablage_seite.zur_einrichtung.clicked.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(i_abl)))
         self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
         self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(2)))
         self.einst.aussehen_gewaehlt.connect(self.aussehen)
@@ -204,6 +207,8 @@ class Fenster(QMainWindow):
         self.einst.modell_geaendert.connect(lambda: self.engine_holen())
         self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
         self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
+        from PySide6.QtCore import QTimer
+        self._aufnahme_uhr = QTimer(self); self._aufnahme_uhr.timeout.connect(self.aufnahme_pruefen); self._aufnahme_uhr.start(1000)
 
     def zeigen(self, key: str):
         self.haupt.setCurrentIndex(self.seiten[key])
@@ -230,6 +235,18 @@ class Fenster(QMainWindow):
     def _zugang_neu(self):
         self.zugang.anwenden()
         self.einst.browser_zeichnen(); self.stand_unten()
+
+    def aufnahme_pruefen(self):
+        """Läuft irgendwo eine Aufnahme (Chat oder „Neues Protokoll“), steht das unten links rot — auch wenn man die Seite gewechselt hat
+        (0.1.7, Peter 19.12.: das Mikrofon blieb an, und niemand sah warum)."""
+        from .aufnahme_ui import AufnahmeKarte
+        lauf = [k for k in self.findChildren(AufnahmeKarte) if k.laeuft()]
+        diktat = bool(getattr(self.chat, "aufnahme", None))
+        if lauf or diktat:
+            self._aufnahme_an = True
+            self.haupt.stand_setzen("● Aufnahme läuft – Mikrofon an" if lauf else "● Diktat läuft – Mikrofon an", "#B5432F")
+        elif getattr(self, "_aufnahme_an", False):
+            self._aufnahme_an = False; self.stand_unten()
 
     def stand_unten(self):
         an = self.zugang.laeuft()

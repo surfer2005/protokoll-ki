@@ -59,7 +59,7 @@ def test_seiten_wie_im_dummy(fenster):
     assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Neues Protokoll", "Vorlagen", "Namen",
                                                         "Einstellungen"]
     assert [f.einst.reiter.tabText(i).replace("&&", "&") for i in range(f.einst.reiter.count())] == [
-        "Protokolle", "Chat & Stimme", "Browser-Zugang", "Allgemein"]
+        "Protokolle", "Chat & Stimme", "Browser-Zugang", "Ablage", "Allgemein"]
     for k in f.seiten:
         f.zeigen(k); app.processEvents()
     f.sprache("en")
@@ -128,7 +128,7 @@ def test_ablage_seite_und_chatfragen(fenster, tmp_path):
                                      "name": "2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf", "ziel": "Rechnungen/2026",
                                      "wie": "KI", "sicher": 92, "erkennung": {"art": "Rechnung", "absender": "Bootswerft Seeblick GmbH"}}])
     f.zeigen("ablage"); app.processEvents()
-    assert f.ablage_seite.reiter.tabText(0) == "Vorschläge (1)"
+    assert f.ablage_seite.reiter.tabText(0) == "Zu prüfen (1)"
     f.ablage_seite._ablegen(f.ablage.z.vorschlaege()[0], None)
     assert (tmp_path / "ablage-ziel" / "Rechnungen/2026/2026-12-10_Bootswerft-Seeblick_Rechnung_R-2026-1234.pdf").exists()
     f.chat.eingabe.setPlainText("Wo liegt die Rechnung von Bootswerft Seeblick?"); f.chat.senden()
@@ -142,7 +142,7 @@ def test_menue_der_menueleiste():
     m = menue_eintraege({"eingaenge": 2, "vorschlaege": 4, "zuletzt": "x.pdf", "pausiert_bis": 0}, True)
     texte = [t for _a, t in m]
     assert "Protokoll KI läuft im Hintergrund" in texte and "beobachtet 2 Eingangsordner" in texte
-    assert ("ablage", "4 Vorschläge warten – ansehen …") in m and "Pausieren für 1 Stunde" in texte
+    assert ("ablage", "4 Dateien zu prüfen – ansehen …") in m and "Pausieren für 1 Stunde" in texte
     aus = [t for _a, t in menue_eintraege({}, False)]
     assert "Im Hintergrund laufen lassen (wie Hazel)" in aus and "Protokoll KI öffnen" in aus
     p = [t for _a, t in menue_eintraege({"pausiert_bis": 4_000_000_000}, True, jetzt=1_000)]

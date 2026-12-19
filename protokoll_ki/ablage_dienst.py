@@ -149,7 +149,7 @@ class Ablage:
         self.z = Zustand(ordner)
         self.modell_holen = modell_holen      # () → Objekt mit json_fragen(system, text) oder None
         self.ocr = ocr
-        self.melden = melden
+        self._melden_aussen = melden
         self.wer = wer or os.environ.get("USER", "")
         self.uhr = uhr
         self.ocr_kaesten = ocr_kaesten        # (Bild) → Textzeilen mit Kasten; gesetzt = abgelegte Bilder/PDFs bekommen eine Textebene
@@ -158,11 +158,27 @@ class Ablage:
         self.zuletzt_modell = 0.0
         self._warte_nacht: list[tuple[dict, Path]] = []
 
+    # ---------- Protokoll (0.1.7, Peter 19.12.: „wo sehe ich, ob im Hintergrund gelesen wird“) ----------
+    def melden(self, text: str) -> None:
+        """Meldung an die Oberfläche UND ins Protokoll der Ablage (Datei protokoll.json, die jüngsten 300) — Dienst und Fenster
+        schreiben dorthin, die Ablage-Seite zeigt es im Reiter „Protokoll“."""
+        try:
+            liste = self.z.get("protokoll", [])
+            liste.insert(0, {"zeit": self.uhr().strftime("%d.%m. %H:%M:%S"), "text": str(text)[:300],
+                             "wer": "Hintergrund" if os.environ.get("PROTOKOLL_KI_DIENST") else "Fenster"})
+            self.z.set("protokoll", liste[:300])
+        except Exception:  # noqa: BLE001 — ein Protokollfehler darf das Ablegen nie aufhalten
+            pass
+        try:
+            self._melden_aussen(text)
+        except Exception:  # noqa: BLE001
+            pass
+
     # ---------- Stand ----------
     def stand_schreiben(self, laeuft: bool = True) -> dict:
         v = self.z.verlauf()
         s = {"laeuft": laeuft, "pausiert_bis": self.pausiert_bis, "eingaenge": len(self.z.eingaenge()),
-             "vorschlaege": len(self.z.vorschlaege()), "zuletzt": v[0]["name"] if v else "", "zeit": time.time(), "pid": os.getpid()}
+             "vorschlaege": len(self.z.vorschlaege()), "arbeitet": self.z.get("arbeitet", {}).get("datei", ""), "zuletzt": v[0]["name"] if v else "", "zeit": time.time(), "pid": os.getpid()}
         self.z.set("stand", s)
         return s
 
@@ -201,10 +217,26 @@ class Ablage:
                 and not n.endswith((".download", ".crdownload", ".part", ".tmp")))
 
     def verarbeiten(self, eingang: dict, pfad: Path) -> dict | None:
-        """Eine Datei lesen, entscheiden, ablegen oder vorschlagen → Verlaufseintrag bzw. Vorschlag (None = übersprungen)."""
+        """Eine Datei lesen, entscheiden, ablegen oder vorschlagen → Verlaufseintrag bzw. Vorschlag (None = übersprungen).
+        Während des Lesens steht „liest gerade …“ im Stand (Ablage-Seite und Menüleiste, 0.1.7 — Peter 19.12.: man sah nicht, dass etwas läuft)."""
         pfad = Path(pfad)
         if not pfad.is_file() or not self.ist_kandidat(pfad) or self.pausiert():
             return None
+        self.z.set("arbeitet", {"datei": pfad.name, "eingang": eingang.get("name", ""), "seit": time.time()})
+        self._stand_still()
+        try:
+            return self._verarbeiten(eingang, pfad)
+        finally:
+            self.z.set("arbeitet", {})
+            self._stand_still()
+
+    def _stand_still(self) -> None:
+        try:
+            self.stand_schreiben()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _verarbeiten(self, eingang: dict, pfad: Path) -> dict | None:
         try:
             kz = kennzeichen(pfad)
         except OSError:
@@ -232,7 +264,7 @@ class Ablage:
                 vs.update(id=secrets.token_hex(6), ein=eingang["name"], ein_id=eingang["id"], ankunft=self.uhr().isoformat(timespec="seconds"))
                 vl = self.z.vorschlaege(); vl.insert(0, vs); self.z.set("vorschlaege", vl)
                 self.stand_schreiben()
-            self.melden(f"Doppelt: {pfad.name} – nicht abgelegt, wartet unter Vorschläge.")
+            self.melden(f"Doppelt: {pfad.name} – nicht abgelegt, wartet unter „Zu prüfen“.")
             return vs
         eng = None
         if self.modell_holen:
@@ -262,7 +294,9 @@ class Ablage:
             vs.update(id=secrets.token_hex(6), ein=eingang["name"], ein_id=eingang["id"], ankunft=self.uhr().isoformat(timespec="seconds"))
             vl = self.z.vorschlaege(); vl.insert(0, vs); self.z.set("vorschlaege", vl)
             self.stand_schreiben()
-            return vs
+        warum = "Testbetrieb (Automatisch aus)" if not eingang.get("auto") else ("ohne Zielordner" if not vs.get("ziel") else "unsicher")
+        self.melden(f"Zu prüfen: {pfad.name} – {warum}")
+        return vs
 
     def _verlauf_dazu(self, h: dict) -> None:
         v = self.z.verlauf(); v.insert(0, h); self.z.set("verlauf", v[:MAX_VERLAUF])
@@ -383,6 +417,10 @@ class Ablage:
             if p.is_file() and self.ist_kandidat(p):
                 if self.verarbeiten(eingang, p):
                     n += 1
+        st = self.z.get("eingang_stand", {}); st[eingang.get("id") or eingang.get("name")] = {"zeit": self.uhr().isoformat(timespec="seconds"), "neu": n}
+        self.z.set("eingang_stand", st)
+        if n:
+            self.melden(f"{eingang.get('name')} durchgesehen: {n} neu")
         return n
 
 

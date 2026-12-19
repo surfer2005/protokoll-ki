@@ -91,6 +91,7 @@ def test_fehlt_meldet_klar(monkeypatch, tmp_path):
     """Liegt Qwen3-TTS nicht auf dem Mac, kommt eine klare Meldung statt eines stillen Downloads von mehreren GB."""
     from protokoll_ki import modelle
     monkeypatch.setattr(sprecher_qwen, "STIMMEN", tmp_path)
+    monkeypatch.setattr(sprecher_qwen, "mitgeliefert", lambda art="maennlich": None)   # ohne mitgelieferte Stimme (vor 0.1.7)
     da = {"qwen-klon"}
     monkeypatch.setattr(modelle, "auf_dem_mac", lambda mid: mid in da)
     assert sprecher_wahl.fehlt() == ["qwen-entwurf"]                         # Männerstimme noch nie erzeugt → Entwurfsmodell nötig

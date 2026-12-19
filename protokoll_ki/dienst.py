@@ -28,9 +28,10 @@ def menue_eintraege(stand: dict, dienst_an: bool, jetzt: float | None = None) ->
         if pausiert:
             raus = [("", f"Protokoll KI ist pausiert bis {time.strftime('%H:%M', time.localtime(stand['pausiert_bis']))}")]
         else:
-            raus = [("", "Protokoll KI läuft im Hintergrund"), ("", f"beobachtet {stand.get('eingaenge', 0)} Eingangsordner")]
+            raus = [("", "Protokoll KI läuft im Hintergrund"),
+                    ("", f"liest gerade: {stand['arbeitet']}" if stand.get("arbeitet") else f"beobachtet {stand.get('eingaenge', 0)} Eingangsordner")]
         raus += [("-", ""),
-                 ("ablage", f"{n} {'Vorschlag wartet' if n == 1 else 'Vorschläge warten'} – ansehen …" if n else "Keine Vorschläge offen – Ablage öffnen …"),
+                 ("ablage", f"{n} {'Datei zu prüfen' if n == 1 else 'Dateien zu prüfen'} – ansehen …" if n else "Nichts zu prüfen – Ablage öffnen …"),
                  ("ablage", f"Zuletzt abgelegt: {stand.get('zuletzt') or '–'}"), ("-", ""),
                  ("scan", "Scannen …"), ("pause", "Fortsetzen" if pausiert else "Pausieren für 1 Stunde"), ("-", "")]
     raus += [("chat", "Protokoll KI öffnen"), ("einst", "Einstellungen …")]
@@ -114,11 +115,12 @@ class Menueleiste:
         an = self.dienst_an_fn() and not self.a.pausiert()
         self.tray.setIcon(symbol_bild(s["vorschlaege"], an))
         self.tray.setToolTip(("Protokoll KI läuft im Hintergrund" if an else "Protokoll KI · Ablage pausiert bzw. aus")
-                             + f" — {s['vorschlaege']} Vorschläge")
+                             + (f" — liest gerade: {s['arbeitet']}" if s.get("arbeitet") else f" — {s['vorschlaege']} zu prüfen"))
 
 
 def main_dienst() -> None:
     """Einstieg „--dienst“ (vom LaunchAgent): ohne Fenster, nur Menüleiste."""
+    os.environ["PROTOKOLL_KI_DIENST"] = "1"            # Protokoll der Ablage: „Hintergrund“
     from PySide6.QtCore import QFileSystemWatcher, QTimer
     from PySide6.QtWidgets import QApplication
     from . import autostart, netzwache

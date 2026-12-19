@@ -36,7 +36,7 @@ Voraussetzung: Mac mit Apple-Chip (M1–M4), macOS 13 oder neuer (Ton des Macs a
 - **Ablage wie Hazel**: Eingangsordner beobachten (Ereignisse, kein Takt), PDFs/Bilder lesen (PDF-Text, sonst Apples Texterkennung),
   Art/Absender/Datum/Nummer/Betrag erkennen, nach Muster umbenennen, in Zielordner legen. Je Eingang „Automatisch ablegen“
   (aus = Testbetrieb, nur Vorschläge; an = ab 80 % selbst), Kopie oder Verschieben, sofort oder nur nachts (22–6 Uhr).
-  Vorschläge · Verlauf mit Rückgängig · Regeln (gehen vor der KI; nach einer Korrektur schlägt die App eine Regel vor).
+  Seite Ablage: Zu prüfen · Verlauf mit Rückgängig · Regeln (gehen vor der KI) · Protokoll (was Fenster und Hintergrund getan haben). Eingangsordner einrichten unter Einstellungen → Ablage (0.1.7). Die feste Männerstimme liegt der App bei (kein Stimmentwurf mehr nötig).
 - **Hintergrunddienst** (wie HazelHelper): startet beim Anmelden ohne Fenster, Symbol in der Menüleiste (Stand, Pausieren, Ablage,
   Scannen). Getrennt davon: „Protokoll KI beim Anmelden öffnen“. Das Modell lädt der Dienst nur, wenn eine Datei kommt.
 - **Scannen**: „iPhone als Scanner verwenden“ (Integrationskamera) und für Kollegen die Handy-Scan-Seite über den Browser-Zugang

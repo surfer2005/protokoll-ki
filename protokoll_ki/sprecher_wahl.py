@@ -113,8 +113,8 @@ def schnell_da() -> bool:
 
 
 def _referenz_da() -> bool:
-    from .sprecher_qwen import STAND, STIMMEN as ABLAGE
-    return (ABLAGE / f"eingebaut-{FEST['eingebaut']}-{STAND}.wav").exists()
+    from .sprecher_qwen import STAND, STIMMEN as ABLAGE, mitgeliefert_uebernehmen
+    return mitgeliefert_uebernehmen(FEST['eingebaut']) or (ABLAGE / f"eingebaut-{FEST['eingebaut']}-{STAND}.wav").exists()
 
 
 def fehlt(zweck: str = "vertonen") -> list[str]:

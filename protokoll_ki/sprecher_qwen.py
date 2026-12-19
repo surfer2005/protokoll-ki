@@ -15,6 +15,8 @@ import atexit
 import hashlib
 import json
 import os
+import shutil
+import sys
 import subprocess
 import tempfile
 import threading
@@ -157,6 +159,33 @@ def mitschrift_holen(probe_pfad: str, schluessel: str, hoeren) -> str:
     return text
 
 
+def mitgeliefert(art: str = "maennlich") -> Path | None:
+    """Die feste Stimme liegt der App bei (0.1.7, Peter 19.12.): dieselbe Männerstimme wie auf dem Mac mini (KAI KI) — sonst erzeugte
+    jeder Mac mit dem 4,5-GB-Stimmentwurf seine EIGENE, etwas andere Stimme."""
+    basis = Path(getattr(sys, "_MEIPASS", "")) / "protokoll_ki" / "stimmen"
+    for d in (basis, Path(__file__).resolve().parent / "stimmen"):
+        p = d / f"eingebaut-{art}-{STAND}.wav"
+        if p.is_file():
+            return p
+    return None
+
+
+def mitgeliefert_uebernehmen(art: str = "maennlich") -> bool:
+    """Mitgelieferte Stimme in die Ablage legen, wenn dort noch keine liegt → True, wenn danach eine da ist."""
+    ziel = STIMMEN / f"eingebaut-{art}-{STAND}.wav"
+    if ziel.exists():
+        return True
+    quelle = mitgeliefert(art)
+    if not quelle:
+        return False
+    try:
+        STIMMEN.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(quelle, ziel)
+        return True
+    except OSError:
+        return False
+
+
 class QwenSprecher:
     def __init__(self, hoerer_holen=None, modell: str = MODELL_KLON, name: str = "Qwen3-TTS"):
         self.proc = None
@@ -224,6 +253,7 @@ class QwenSprecher:
         art = art if art in EINGEBAUT else "maennlich"
         STIMMEN.mkdir(parents=True, exist_ok=True)
         ziel = STIMMEN / f"eingebaut-{art}-{STAND}.wav"
+        mitgeliefert_uebernehmen(art)
         if not ziel.exists():
             fortschritt(f"Eingebaute Stimme ({'Frau' if art == 'weiblich' else 'Mann'}) wird einmal erzeugt …")
             tmp = Path(tempfile.mkstemp(suffix=".wav", dir=STIMMEN)[1])
