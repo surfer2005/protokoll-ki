@@ -46,7 +46,7 @@ class AblageSeite(QWidget):
         self.vs = QWidget(); self.vs_lay = QVBoxLayout(self.vs)
         vs_rollen = QScrollArea(); vs_rollen.setWidgetResizable(True); vs_rollen.setWidget(self.vs); vs_rollen.setFrameShape(QFrame.NoFrame)
         self.reiter.addTab(vs_rollen, "Zu prüfen")
-        self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Datei", "Abgelegt als", "Wie", ""])
+        self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Gelesen aus", "Abgelegt als", "Wie", ""])
         self.verlauf.verticalHeader().hide(); self.verlauf.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verlauf.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         vw = QWidget(); vl = QVBoxLayout(vw); vl.addWidget(self.verlauf)
@@ -244,7 +244,10 @@ class AblageSeite(QWidget):
         v = self.a.z.verlauf()[:300]
         self.verlauf.setRowCount(len(v))
         for i, h in enumerate(v):
-            werte = [h["zeit"].replace("T", " ")[:16], f"{h['datei']}\n{h.get('ein', '')}", f"{h['ziel']}/{h['name']}", h["wie"]]
+            von = f"{h.get('ein') or 'Eingang'} · {Path(h.get('quelle', '')).parent}" if h.get("quelle") else (h.get("ein") or "")
+            art = "kopiert, Original liegt noch dort" if h.get("kopie") else "verschoben"
+            wie = h["wie"] + (" · durchsuchbar (Texterkennung)" if h.get("durchsuchbar") else "")
+            werte = [h["zeit"].replace("T", " ")[:16], f"{h['datei']}\n{von}\n{art}", f"{h['ziel']}/{h['name']}", wie]
             for j, w in enumerate(werte):
                 self.verlauf.setItem(i, j, QTableWidgetItem(w))
             if h.get("zurueck"):
