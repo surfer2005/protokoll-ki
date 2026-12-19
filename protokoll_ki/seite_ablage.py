@@ -354,7 +354,10 @@ class AblageSeite(QWidget):
             wann = (s["zeit"][8:10] + "." + s["zeit"][5:7] + ". " + s["zeit"][11:16]) if s else "noch nie"
             teile.append(f"<b>{e['name']}</b> " + ("<span style='color:#B5432F'>nicht erreichbar</span>" if not da else f"durchgesehen {wann}"))
         ar = self.a.z.get("arbeitet", {})
-        jetzt = f"<span style='color:#1F6E5C'><b>● liest gerade: {ar['datei']}</b></span> · " if ar.get("datei") and time.time() - ar.get("seit", 0) < 600 else ""
+        jetzt = ""
+        if ar and time.time() - ar.get("seit", 0) < 600:
+            was = f"liest gerade: {ar['datei']}" if ar.get("datei") else f"sieht gerade durch: {ar.get('eingang', '')}"
+            jetzt = f"<span style='color:#1F6E5C'><b>⟳ {was}</b></span> · "
         self.kurz.setText(jetzt + (" · ".join(teile) if teile else "Noch kein Eingangsordner – unter „Eingangsordner …“ anlegen."))
 
     def auffrischen(self):

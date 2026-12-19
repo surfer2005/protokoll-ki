@@ -157,6 +157,7 @@ class Ablage:
         self._angefordert: dict[str, float] = {}
         self.zuletzt_modell = 0.0
         self._warte_nacht: list[tuple[dict, Path]] = []
+        self._durchsehen_laeuft = False
 
     # ---------- Protokoll (0.1.7, Peter 19.12.: „wo sehe ich, ob im Hintergrund gelesen wird“) ----------
     def melden(self, text: str) -> None:
@@ -227,7 +228,7 @@ class Ablage:
         try:
             return self._verarbeiten(eingang, pfad)
         finally:
-            self.z.set("arbeitet", {})
+            self.z.set("arbeitet", {"datei": "", "eingang": eingang.get("name", ""), "seit": time.time()} if self._durchsehen_laeuft else {})
             self._stand_still()
 
     def _stand_still(self) -> None:
@@ -419,16 +420,21 @@ class Ablage:
         if not ab.jetzt_lesen(eingang, self.uhr()):
             return 0
         n = 0
-        for p in sorted(d.iterdir()):
-            if p.is_file() and cloud_platzhalter(p):
-                self.cloud_anstossen(p); continue
-            if p.is_file() and self.ist_kandidat(p):
-                if self.verarbeiten(eingang, p):
-                    n += 1
-        st = self.z.get("eingang_stand", {}); st[eingang.get("id") or eingang.get("name")] = {"zeit": self.uhr().isoformat(timespec="seconds"), "neu": n}
-        self.z.set("eingang_stand", st)
-        if n:
-            self.melden(f"{eingang.get('name')} durchgesehen: {n} neu")
+        self.z.set("arbeitet", {"datei": "", "eingang": eingang.get("name", ""), "seit": time.time()}); self._stand_still()
+        self._durchsehen_laeuft = True
+        try:
+            for p in sorted(d.iterdir()):
+                if p.is_file() and cloud_platzhalter(p):
+                    self.cloud_anstossen(p); continue
+                if p.is_file() and self.ist_kandidat(p):
+                    if self.verarbeiten(eingang, p):
+                        n += 1
+            st = self.z.get("eingang_stand", {}); st[eingang.get("id") or eingang.get("name")] = {"zeit": self.uhr().isoformat(timespec="seconds"), "neu": n}
+            self.z.set("eingang_stand", st)
+        finally:
+            self._durchsehen_laeuft = False
+            self.z.set("arbeitet", {}); self._stand_still()
+        self.melden(f"{eingang.get('name')} durchgesehen: {n} neu" if n else f"{eingang.get('name')} durchgesehen: nichts Neues")
         return n
 
 

@@ -245,6 +245,18 @@ class Fenster(QMainWindow):
         if lauf or diktat:
             self._aufnahme_an = True
             self.haupt.stand_setzen("● Aufnahme läuft – Mikrofon an" if lauf else "● Diktat läuft – Mikrofon an", "#B5432F")
+            return
+        # Ablage arbeitet (Fenster ODER Hintergrunddienst — gleiche Dateien): unten links „⟳ Ablage liest …“, auf jeder Seite
+        try:
+            ar = self.ablage.z.get("arbeitet", {})
+        except Exception:  # noqa: BLE001
+            ar = {}
+        import time as _t
+        if ar and _t.time() - ar.get("seit", 0) < 600:
+            self._aufnahme_an = True
+            punkte = "." * (int(_t.time()) % 3 + 1)
+            self.haupt.stand_setzen((f"⟳ Ablage liest: {ar['datei']}" if ar.get("datei") else f"⟳ Ablage sieht durch: {ar.get('eingang', '')}") + punkte,
+                                    "#1F6E5C")
         elif getattr(self, "_aufnahme_an", False):
             self._aufnahme_an = False; self.stand_unten()
 

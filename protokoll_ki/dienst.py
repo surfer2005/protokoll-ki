@@ -113,7 +113,15 @@ class Menueleiste:
     def auffrischen(self):
         s = self.stand()
         an = self.dienst_an_fn() and not self.a.pausiert()
-        self.tray.setIcon(symbol_bild(s["vorschlaege"], an))
+        # liest die Ablage gerade, blinkt das Symbol (gefüllt ↔ Umriss), bis sie fertig ist (0.1.7, Peter 19.12.)
+        arbeitet = bool(self.a.z.get("arbeitet", {}))
+        self._blink = (not getattr(self, "_blink", False)) if arbeitet else False
+        self.tray.setIcon(symbol_bild(s["vorschlaege"], an and not self._blink))
+        if arbeitet and not getattr(self, "_blink_uhr", None):
+            from PySide6.QtCore import QTimer
+            self._blink_uhr = QTimer(); self._blink_uhr.timeout.connect(self.auffrischen); self._blink_uhr.start(600)
+        elif not arbeitet and getattr(self, "_blink_uhr", None):
+            self._blink_uhr.stop(); self._blink_uhr = None
         self.tray.setToolTip(("Protokoll KI läuft im Hintergrund" if an else "Protokoll KI · Ablage pausiert bzw. aus")
                              + (f" — liest gerade: {s['arbeitet']}" if s.get("arbeitet") else f" — {s['vorschlaege']} zu prüfen"))
 
