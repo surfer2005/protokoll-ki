@@ -11,6 +11,31 @@ FARB_NAMEN = ("bg", "leiste", "flaeche", "flaeche2", "flaeche3", "linie", "linie
               "primaer_hover", "primaer_text", "primaer_weich", "gruen", "rot", "gelb", "blau")
 
 
+# Seitenleiste wie in der App (0.1.8, Peter 19.12.: „genau gleich, dass es sauber aussieht“) — EINE Stelle für alle Browser-Seiten:
+# Marke + Version, Menüpunkte mit denselben Symbolen (aussehen.SYMBOLE), gewählter Punkt hinterlegt (flaeche3), Abstände wie im Stylesheet der App.
+NAV = (("chat", "/", "Chat", "chat"), ("protokolle", "/protokolle", "Protokolle", "protokoll"), ("scan", "/scan", "Scannen", "scannen"))
+NAV_CSS = r"""
+.marke-zeile{display:flex;align-items:baseline;gap:6px;padding:4px 12px 14px}
+.marke-zeile b{font-size:17px;font-weight:700}.marke-zeile span{font-size:11px;color:var(--blass)}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--text);text-decoration:none;font-size:14px}
+.nav a:hover{background:var(--flaeche2)}
+.nav a.an{background:var(--flaeche3);font-weight:600}
+.nav svg{width:18px;height:18px;flex:0 0 18px;fill:none;stroke:var(--leise);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.nav a.an svg{stroke:var(--text)}
+"""
+
+
+def nav_html(aktiv: str) -> str:
+    from . import __version__
+    from .aussehen import SYMBOLE
+    teile = [f'<div class="marke-zeile"><b>Protokoll KI</b><span>{__version__}</span></div><nav class="nav" aria-label="Seiten">']
+    for key, href, name, sym in NAV:
+        an = ' class="an" aria-current="page"' if key == aktiv else ""
+        teile.append(f'<a href="{href}"{an}><svg viewBox="0 0 24 24">{SYMBOLE[sym]}</svg>{name}</a>')
+    return "".join(teile) + "</nav>"
+
+
 def _farben_css() -> tuple[str, str]:
     from .aussehen import FARBEN                    # EINE Stelle für die Farben (KAI)
     hell = ";".join(f"--{n.replace('_', '-')}:{FARBEN['hell'][n]}" for n in FARB_NAMEN)
@@ -49,9 +74,9 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 .login .gross{width:100%;margin-top:18px;padding:10px 14px;font-size:14px}
 .bleiben{display:flex;gap:8px;align-items:center;margin:12px 0 0;font-size:12px;color:var(--leise)}
 /* Chat */
-#chat{height:100%;height:100dvh;display:grid;grid-template-columns:230px minmax(0,1fr)}
-.liste{background:var(--leiste);border-right:1px solid var(--linie);padding:14px 10px;display:flex;flex-direction:column;min-height:0}
-.liste .marke{font-size:15px;font-weight:700;padding:0 10px 10px}
+#chat{height:100%;height:100dvh;display:grid;grid-template-columns:214px minmax(0,1fr)}
+.liste{background:var(--leiste);border-right:1px solid var(--linie);padding:18px 8px 10px;display:flex;flex-direction:column;min-height:0}
+__NAVCSS__
 .liste .knopf.prim{width:100%;margin-bottom:10px}
 .eintraege{overflow-y:auto;flex:1;min-height:0}
 .liste .kopfzeile{display:flex;align-items:center;justify-content:space-between;padding:2px 4px 6px 10px}
@@ -134,9 +159,8 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 </main>
 <div id="chat" hidden>
   <aside class="liste" id="liste">
-    <div class="marke">Protokoll KI</div>
-    <div class="klein" style="padding:0 10px 10px"><b>Chat</b> · <a href="/protokolle" style="color:var(--primaer)">Protokolle</a> · <a href="/scan" style="color:var(--primaer)">Scannen</a></div>
-    <div class="kopfzeile"><span class="klein">Chats</span><button class="knopf prim" type="button" id="neu">+ Chat</button></div>
+    __NAV__
+    <div class="kopfzeile" style="margin-top:16px"><span class="klein">Chats</span><button class="knopf prim" type="button" id="neu">+ Chat</button></div>
     <input class="suche" type="search" id="suche" placeholder="Chats suchen" aria-label="Chats suchen" autocomplete="off">
     <nav class="eintraege" id="eintraege" aria-label="Chats"></nav>
     <p class="klein fuss" id="fuss"></p>
@@ -507,7 +531,8 @@ input[type=checkbox]{accent-color:var(--primaer);width:16px;height:16px}
 
 def seite(nonce: str) -> str:
     hell, dunkel = _farben_css()
-    return SEITE.replace("__NONCE__", nonce).replace("__HELL__", hell).replace("__DUNKEL__", dunkel)
+    return (SEITE.replace("__NAVCSS__", NAV_CSS).replace("__NAV__", nav_html("chat")).replace("__NONCE__", nonce)
+            .replace("__HELL__", hell).replace("__DUNKEL__", dunkel))
 
 
 EINRICHTEN = r"""<!doctype html>
@@ -553,7 +578,13 @@ GEMEINSAM_CSS = r"""
 @media (prefers-color-scheme: dark){:root{__DUNKEL__}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 var(--schrift)}
 a{color:var(--primaer)}.klein{font-size:12.5px;color:var(--leise)}[hidden]{display:none!important}
-.kopf{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid var(--linie);background:var(--flaeche)}
+.rahmen{display:grid;grid-template-columns:214px minmax(0,1fr);min-height:100vh;min-height:100dvh}
+.seitenleiste{background:var(--leiste);border-right:1px solid var(--linie);padding:18px 8px 10px}
+.inhalt{min-width:0}
+@media (max-width:700px){.rahmen{grid-template-columns:1fr}
+ .seitenleiste{border-right:0;border-bottom:1px solid var(--linie);padding:10px max(8px,env(safe-area-inset-left)) 8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+ .seitenleiste .marke-zeile{padding:0 8px 0 4px}.seitenleiste .nav{flex-direction:row;flex-wrap:wrap}}
+__NAVCSS__
 .knopf{border:1px solid var(--linie-stark);background:var(--flaeche);border-radius:9px;padding:9px 14px;font:inherit;color:inherit;cursor:pointer}
 .knopf.prim{background:var(--primaer);border-color:var(--primaer);color:var(--primaer-text);font-weight:600}
 .knopf:disabled{opacity:.5}.fehler{color:var(--rot)}
@@ -577,7 +608,7 @@ SCAN = r"""<!doctype html><html lang="de"><head><meta charset="utf-8">
 canvas{max-width:100%;display:block;margin:0 auto;border-radius:8px}
 .lupe{position:absolute;width:110px;height:110px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 10px rgba(0,0,0,.5);background-repeat:no-repeat;pointer-events:none}
 </style></head><body>
-<div class="kopf"><b>Protokoll KI · Scannen</b><span class="klein"><a href="/">Chat</a> · <a href="/protokolle">Protokolle</a></span></div>
+<div class="rahmen"><aside class="seitenleiste">__NAV_SCAN__</aside><main class="inhalt">
 <div class="wrap">
 <p id="anmelden" class="fehler" hidden>Bitte zuerst <a href="/">anmelden</a>.</p>
 <div id="kamera">
@@ -606,6 +637,7 @@ canvas{max-width:100%;display:block;margin:0 auto;border-radius:8px}
 <p class="klein">„Fertig – senden“: alle Seiten werden <b>ein</b> PDF und kommen auf dem Mac in den Eingang „Handy-Scans“ (Ordner „handy-scans“ im App-Ordner, zu sehen unter <i>Ablage</i>). Die Texterkennung macht der Mac.</p>
 <p class="fehler" id="fehler"></p>
 </div>
+</main></div>
 <script nonce="__NONCE__">window.Module={onRuntimeInitialized:function(){window.__cvBereit=true}}</script>
 <script nonce="__NONCE__">
 // OpenCV laden wie in KAI (opencv-laden.js): die Fassung meldet Bereitschaft je nach Browser über Module.onRuntimeInitialized, cv.Mat
@@ -722,7 +754,7 @@ tr.klick{cursor:pointer}.pill{border-radius:20px;padding:1px 9px;font-size:12px}
 .raster{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}label{font-size:13px}
 .blatt{background:#fff;color:#222;border-radius:8px;padding:16px;overflow-x:auto}
 </style></head><body>
-<div class="kopf"><b>Protokoll KI · Protokolle</b><span class="klein"><a href="/">Chat</a> · <a href="/scan">Scannen</a></span></div>
+<div class="rahmen"><aside class="seitenleiste">__NAV_PROTOKOLLE__</aside><main class="inhalt">
 <div class="wrap">
 <p id="anmelden" class="fehler" hidden>Bitte zuerst <a href="/">anmelden</a>.</p>
 <div id="liste"><div class="karte"><b>Neues Protokoll</b>
@@ -731,10 +763,12 @@ tr.klick{cursor:pointer}.pill{border-radius:20px;padding:1px 9px;font-size:12px}
  <label>Teilnehmer (Komma getrennt)<input id="teil"></label>
  <div class="karte" id="aufn" hidden style="margin:10px 0"><b>Besprechung aufnehmen</b>
   <p class="klein">Mit dem Mikrofon dieses Geräts. Der Mac schreibt den Ton danach ab (Whisper), dann wird der Ton gelöscht.
-   Den Ton anderer Programme (z. B. Teams auf diesem Gerät) nimmt der Browser nicht mit – dafür die App am Mac nehmen.</p>
+   <span id="aufohnepc">Den Ton anderer Programme (z. B. Teams auf diesem Gerät) nimmt der Browser nicht mit – dafür die App am Mac nehmen.</span>
+   <span id="aufmitpc" hidden>Teams-Gespräch an diesem PC: „Mikrofon + Ton dieses PCs“ – beim Freigeben den ganzen Bildschirm wählen und „Systemaudio teilen“ anhaken.</span></p>
   <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="zust" style="width:auto;margin-top:3px">
    <span>Alle Teilnehmer wurden informiert und sind mit der Aufnahme einverstanden (§ 201 StGB).</span></label>
   <p><button class="knopf prim" id="aufstart" type="button" disabled>● Aufnahme starten</button>
+   <button class="knopf" id="aufpc" type="button" disabled hidden title="Nimmt zusätzlich den Ton dieses PCs auf (z. B. die anderen in Teams). Beim Freigeben „Systemaudio teilen“ anhaken.">● Mikrofon + Ton dieses PCs</button>
    <button class="knopf" id="aufstopp" type="button" hidden>■ Beenden und abschreiben</button>
    <button class="knopf" id="aufweg" type="button" hidden>Verwerfen</button>
    <span class="klein" id="aufzeit"></span></p>
@@ -745,6 +779,7 @@ tr.klick{cursor:pointer}.pill{border-radius:20px;padding:1px 9px;font-size:12px}
 <div id="detail" hidden><p><button class="knopf" id="zurliste">← Zur Liste</button></p>
  <div class="karte" id="luecken"></div><div class="blatt" id="blatt"></div></div>
 <p class="fehler" id="fehler"></p></div>
+</main></div>
 <script nonce="__NONCE__">
 (function(){var $=function(i){return document.getElementById(i)},aktuell=null
 function api(p,d){return fetch(p,d?{method:'POST',headers:{'Content-Type':'application/json','X-KAI-KI':'1'},body:JSON.stringify(d),credentials:'same-origin'}:{credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.fehler||r.status);return j})})}
@@ -764,7 +799,10 @@ $('erstellen').onclick=function(){$('erstellen').disabled=true;$('kis').textCont
 var A=null
 function aufHinweis(t,f){$('aufhinweis').textContent=t||'';$('aufhinweis').className=f?'fehler':'klein'}
 function zeit(s){s=Math.floor(s);return Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
-function aufKnoepfe(){var l=!!(A&&A.laeuft);$('aufstart').hidden=l;$('aufstopp').hidden=!l;$('aufweg').hidden=!l;$('zust').disabled=l;$('aufstart').disabled=l||!$('zust').checked}
+// Ton des PCs (Windows, Chrome/Edge): nur dort gibt der Browser beim „Bildschirm teilen“ den Systemton mit (iPhone/iPad/Mac nicht)
+var PC_TON=/Windows/.test(navigator.userAgent)&&/Chrome\/|Edg\//.test(navigator.userAgent)&&!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia)
+if(PC_TON){$('aufpc').hidden=false;$('aufohnepc').hidden=true;$('aufmitpc').hidden=false}
+function aufKnoepfe(){var l=!!(A&&A.laeuft);$('aufstart').hidden=l;$('aufpc').hidden=l||!PC_TON;$('aufpc').disabled=l||!$('zust').checked;$('aufstopp').hidden=!l;$('aufweg').hidden=!l;$('zust').disabled=l;$('aufstart').disabled=l||!$('zust').checked}
 $('zust').onchange=aufKnoepfe
 function rohPost(p,daten){return fetch(p,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-KAI-KI':'1'},body:daten,credentials:'same-origin'}).then(function(r){return r.json().then(function(j){if(!r.ok)throw new Error(j.fehler||r.status);return j})})}
 function stueckSenden(){if(!A||A.sendet||!A.puffer.length)return Promise.resolve()
@@ -772,31 +810,38 @@ function stueckSenden(){if(!A||A.sendet||!A.puffer.length)return Promise.resolve
  A.puffer=[];A.sendet=true
  return rohPost('/api/aufnahme/'+A.id+'/teil',alles.buffer).then(function(){A.sendet=false;A.fehlversuche=0},function(e){A.sendet=false;A.puffer.unshift(alles);A.fehlversuche=(A.fehlversuche||0)+1
   aufHinweis('Verbindung zum Mac gestört – die Aufnahme läuft weiter, der Ton wird nachgeschickt. ('+e.message+')',true)})}
-function aufStarten(){aufHinweis('')
- navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}}).then(function(stream){
+function pcTonHolen(){return navigator.mediaDevices.getDisplayMedia({video:true,audio:{echoCancellation:false,noiseSuppression:false},systemAudio:'include'})
+ .then(function(s){if(!s.getAudioTracks().length){s.getTracks().forEach(function(t){t.stop()});throw new Error('Kein Ton des PCs – beim Freigeben den ganzen Bildschirm wählen und „Systemaudio teilen“ anhaken.')}return s})}
+function aufStarten(mitPc){aufHinweis('');var pc=null;
+ (mitPc?pcTonHolen().then(function(s){pc=s}):Promise.resolve()).then(function(){
+ return navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}})}).then(function(stream){
   return api('/api/aufnahme',{zustimmung:true}).then(function(d){
    var Ctx=window.AudioContext||window.webkitAudioContext,ctx=new Ctx(),quelle=ctx.createMediaStreamSource(stream),proz=ctx.createScriptProcessor(4096,1,1)
+   var pcQuelle=pc?ctx.createMediaStreamSource(new MediaStream(pc.getAudioTracks())):null
    var faktor=ctx.sampleRate/16000,rest=0
-   A={id:d.id,stream:stream,ctx:ctx,proz:proz,quelle:quelle,puffer:[],laeuft:true,start:Date.now(),sendet:false,sperre:null}
+   A={id:d.id,stream:stream,pc:pc,ctx:ctx,proz:proz,quelle:quelle,pcQuelle:pcQuelle,puffer:[],laeuft:true,start:Date.now(),sendet:false,sperre:null}
    proz.onaudioprocess=function(ev){if(!A||!A.laeuft)return;var x=ev.inputBuffer.getChannelData(0),n=Math.floor((x.length-rest)/faktor),out=new Int16Array(Math.max(0,n)),i
     for(i=0;i<n;i++){var v=x[Math.floor(rest+i*faktor)];v=v<-1?-1:v>1?1:v;out[i]=v<0?v*32768:v*32767}
     rest=rest+n*faktor-x.length;if(rest<0)rest=0;A.puffer.push(out)}
-   quelle.connect(proz);proz.connect(ctx.destination)
+   quelle.connect(proz);if(pcQuelle)pcQuelle.connect(proz);proz.connect(ctx.destination)   // beide Quellen werden am Eingang zusammengemischt
+   if(pc)pc.getTracks().forEach(function(t){t.addEventListener('ended',function(){if(A&&A.laeuft&&A.pc)aufHinweis('Die Freigabe des PCs wurde beendet – ab jetzt nur noch das Mikrofon.',true)})})
    A.takt=setInterval(function(){$('aufzeit').textContent='● '+zeit((Date.now()-A.start)/1000)},1000)
    A.senden=setInterval(stueckSenden,20000)
    if(navigator.wakeLock)navigator.wakeLock.request('screen').then(function(s){if(A)A.sperre=s}).catch(function(){})
-   aufHinweis('Aufnahme läuft – den Bildschirm anlassen und die Seite offen lassen (gesperrt hört das Handy auf aufzunehmen).');aufKnoepfe()})
+   aufHinweis(pc?'Aufnahme läuft – Mikrofon und Ton dieses PCs. Die Seite offen lassen.':'Aufnahme läuft – den Bildschirm anlassen und die Seite offen lassen (gesperrt hört das Handy auf aufzunehmen).');aufKnoepfe()})
    .catch(function(e){stream.getTracks().forEach(function(t){t.stop()});throw e})
- }).catch(function(e){aufHinweis(e&&e.name==='NotAllowedError'?'Das Mikrofon ist nicht freigegeben – im Browser erlauben.':(e.message||'Aufnahme nicht möglich.'),true)})}
-function aufAufhoeren(){if(!A)return;A.laeuft=false;clearInterval(A.takt);clearInterval(A.senden);try{A.quelle.disconnect();A.proz.disconnect();A.ctx.close()}catch(e){}
- A.stream.getTracks().forEach(function(t){t.stop()});if(A.sperre)A.sperre.release().catch(function(){})}
+ }).catch(function(e){if(pc)pc.getTracks().forEach(function(t){t.stop()})
+  if(mitPc&&e&&e.name==='NotAllowedError'&&!pc){aufHinweis('Die Freigabe wurde abgebrochen – keine Aufnahme gestartet.',true);return}
+  aufHinweis(e&&e.name==='NotAllowedError'?'Das Mikrofon ist nicht freigegeben – im Browser erlauben.':(e.message||'Aufnahme nicht möglich.'),true)})}
+function aufAufhoeren(){if(!A)return;A.laeuft=false;clearInterval(A.takt);clearInterval(A.senden);try{A.quelle.disconnect();if(A.pcQuelle)A.pcQuelle.disconnect();A.proz.disconnect();A.ctx.close()}catch(e){}
+ A.stream.getTracks().forEach(function(t){t.stop()});if(A.pc)A.pc.getTracks().forEach(function(t){t.stop()});if(A.sperre)A.sperre.release().catch(function(){})}
 function abwarten(id){api('/api/aufnahme/'+id).then(function(d){
   if(d.stand==='fertig'){var t=$('text');t.value=(t.value.trim()?t.value.trim()+'\n\n':'')+(d.text||'').trim();A=null;aufKnoepfe();$('aufzeit').textContent=''
    aufHinweis('Abschrift fertig ('+zeit(d.sekunden)+') – sie steht unten in den Notizen. Jetzt Titel und Teilnehmer ergänzen und „Entwurf erstellen“.');api('/api/aufnahme/'+id).catch(function(){});return}
   if(d.stand==='fehler'){A=null;aufKnoepfe();$('aufzeit').textContent='';aufHinweis(d.fehler+' Der Ton liegt noch auf dem Mac – dort unter Protokolle „Abschrift nachholen“.',true);return}
   aufHinweis((d.info||'Der Mac schreibt ab …')+' ('+zeit(d.sekunden)+' Ton) – die Seite kann offen bleiben.');setTimeout(function(){abwarten(id)},3000)})
  .catch(function(e){aufHinweis('Stand nicht abrufbar ('+e.message+') – erneuter Versuch …',true);setTimeout(function(){abwarten(id)},5000)})}
-$('aufstart').onclick=aufStarten
+$('aufstart').onclick=function(){aufStarten(false)};$('aufpc').onclick=function(){aufStarten(true)}
 $('aufstopp').onclick=function(){if(!A)return;var id=A.id;aufAufhoeren();$('aufstopp').disabled=true;aufHinweis('Letztes Stück wird geschickt …')
  var versuch=function(n){return stueckSenden().then(function(){if(A.puffer.length&&n<5)return new Promise(function(ok){setTimeout(ok,2000)}).then(function(){return versuch(n+1)})})}
  versuch(0).then(function(){return api('/api/aufnahme/'+id+'/ende',{})}).then(function(){$('aufstopp').disabled=false;$('aufstopp').hidden=true;$('aufweg').hidden=true;abwarten(id)})
@@ -815,12 +860,12 @@ fetch('/api/stand',{credentials:'same-origin'}).then(function(r){return r.json()
 
 def _mit_css(vorlage: str, nonce: str) -> str:
     hell, dunkel = _farben_css()
-    return vorlage.replace("__CSS__", GEMEINSAM_CSS).replace("__HELL__", hell).replace("__DUNKEL__", dunkel).replace("__NONCE__", nonce)
+    return vorlage.replace("__CSS__", GEMEINSAM_CSS).replace("__NAVCSS__", NAV_CSS).replace("__HELL__", hell).replace("__DUNKEL__", dunkel).replace("__NONCE__", nonce)
 
 
 def scan_seite(nonce: str) -> str:
-    return _mit_css(SCAN, nonce)
+    return _mit_css(SCAN.replace("__NAV_SCAN__", nav_html("scan")), nonce)
 
 
 def protokolle_seite(nonce: str) -> str:
-    return _mit_css(PROTOKOLLE, nonce)
+    return _mit_css(PROTOKOLLE.replace("__NAV_PROTOKOLLE__", nav_html("protokolle")), nonce)
