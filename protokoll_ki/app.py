@@ -217,6 +217,7 @@ class Fenster(QMainWindow):
         self.setAcceptDrops(True)
         from .ablegeflaeche import AblegeFlaeche
         self.ablegeflaeche = AblegeFlaeche(self.ablegen)
+        self.ablage_seite.fortschritt.connect(self.ablegeflaeche.zeigen)
         self.haupt.unten_zusatz(self.ablegeflaeche)
         # Einrichtung beim ersten Start (0.1.8): noch kein Eingangsordner und nicht „Später“ gewählt
         if QApplication.platformName() != "offscreen" and not self.ablage.z.eingaenge() and not self.cfg.get("einrichtung_spaeter"):
@@ -248,6 +249,7 @@ class Fenster(QMainWindow):
                if u.isLocalFile() and Path(u.toLocalFile()).suffix.lower() in self.chat.TONDATEIEN]
         if ton:
             self.zeigen("chat")
+            self.ablegeflaeche.zeigen(f"⟳ {ton[0].name} wird abgeschrieben → Chat")
             self.chat.tondatei_abschreiben(ton[0])
             return
         self.zeigen("ablage"); self.ablage_seite.hineinziehen(mime)

@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import versand
@@ -312,14 +313,50 @@ def versprochene_dateien(ziel: Path, fertig) -> int:
     q = NSOperationQueue.alloc().init()
     _AKTIV.append((q, empfaenger))                             # bis die Dateien da sind, nicht vom Aufräumen erfassen lassen
     del _AKTIV[:-8]
-    n = 0
+    n = 0; namen: list[str] = []
+    # Apple Mail schreibt die Datei, meldet aber erst nach 60 s „-1001“ (Zeitüberschreitung) — bekannt bei anderen Entwicklern
+    # (github.com/skyeewers/DropTestArticle), bei Peter 20.12. ebenso. Deshalb schauen wir selbst in den Zielordner: jede neue Datei,
+    # deren Größe 1 s gleich bleibt, gilt als angekommen. Die Rückmeldung von macOS zählt nur noch, wenn sie früher kommt; ein Fehler
+    # erst, wenn bis dahin keine Datei da ist.
+    import threading
+    sperre = threading.Lock(); geliefert: set[str] = set(); fehler_liste: list[str] = []
+
+    def liefern(p: Path) -> None:
+        with sperre:
+            if str(p) in geliefert:
+                return
+            geliefert.add(str(p))
+        fertig(p, "")
 
     def leser(datei_url, fehler):
-        if fehler is not None or datei_url is None:
-            fertig(None, str(fehler.localizedDescription()) if fehler is not None else "keine Datei")
+        if fehler is None and datei_url is not None and Path(str(datei_url.path())).is_file():
+            liefern(Path(str(datei_url.path())))
         else:
-            fertig(Path(str(datei_url.path())), "")
+            fehler_liste.append(str(fehler.localizedDescription()) if fehler is not None else "keine Datei")
     for r in empfaenger:
-        n += max(1, len(r.fileNames() or []))
+        nn = [str(x) for x in (r.fileNames() or [])]
+        n += max(1, len(nn)); namen.extend(nn)
         r.receivePromisedFilesAtDestination_options_operationQueue_reader_(url, {}, q, leser)
+
+    def wachen():
+        groesse: dict[str, tuple[int, float]] = {}
+        ende = time.time() + 120
+        while time.time() < ende and len(geliefert) < n:
+            for f in Path(ziel).iterdir():
+                if not f.is_file() or f.name.startswith(".") or str(f) in geliefert:
+                    continue
+                try:
+                    g = f.stat().st_size
+                except OSError:
+                    continue
+                alt = groesse.get(str(f))
+                if alt and alt[0] == g and g > 0 and time.time() - alt[1] >= 1.0:
+                    liefern(f)
+                elif not alt or alt[0] != g:
+                    groesse[str(f)] = (g, time.time())
+            time.sleep(0.3)
+        if len(geliefert) < n:
+            fertig(None, (fehler_liste[0] if fehler_liste else "Zeitüberschreitung") + f" – {n - len(geliefert)} von {n} kam(en) nicht an")
+    threading.Thread(target=wachen, daemon=True).start()
+    versprochene_dateien.namen = namen                        # für die Meldung („Bildschirmfoto … .png“ statt „1 Mail“)
     return n

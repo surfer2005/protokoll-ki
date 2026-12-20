@@ -258,3 +258,47 @@ def test_neues_protokoll_nur_im_chat_und_tondatei(fenster, tmp_path):
     assert warten(app, lambda: len(f.chat.nachrichten) > vorher, 10)
     n = [x for x in f.chat.nachrichten if x.get("abschrift")][-1]
     assert "Steg 3" in n["content"] and n["quelle"] == "Tondatei" and ton.exists()
+
+
+def test_fortschritt_in_der_ablegeflaeche():
+    """0.1.11 (Peter 20.12.: „schlecht zu erkennen, was passiert – Fortschritt, am besten auch wohin es ging“)."""
+    from protokoll_ki.seite_ablage import ergebnis_text
+    assert ergebnis_text("a.pdf", {"name": "2026-12-20_Rechnung.pdf", "ziel": "Rechnungen/2026"}) == "✓ 2026-12-20_Rechnung.pdf → Rechnungen/2026"
+    assert "Zu prüfen" in ergebnis_text("a.pdf", {"id": "x1", "name": "a.pdf"})
+    assert "schon bekannt" in ergebnis_text("a.pdf", None)
+    t = ergebnis_text("Mail.eml", {"mail": "Mail.eml", "je_teil": [{"name": "Mail.pdf", "ziel": "Post"}, {"id": "y", "name": "Anhang.pdf"}]})
+    assert t.startswith("✉ Mail.eml") and "✓ Mail.pdf → Post" in t and "Anhang.pdf: wartet" in t
+    from protokoll_ki.ablegeflaeche import AblegeFlaeche
+    f = AblegeFlaeche(lambda m: None)
+    f.zeigen("✓ x → y")
+    assert f.status.text() == "✓ x → y" and not f.status.isHidden()
+
+
+def test_protokoll_zur_datei_und_firmenordner():
+    """0.1.11 (Peter 20.12.): aus dem Protokoll direkt zur Datei; Rechnungen nach Firma, auch wenn die KI nur „Rechnungen“ nennt."""
+    from protokoll_ki.seite_ablage import protokoll_datei
+    ab_ = {"2026-12-19_ib_Rechnung.pdf": "/x/Rechnungen/2026/ib/2026-12-19_ib_Rechnung.pdf"}
+    assert protokoll_datei("Abgelegt: 2026-12-19_ib_Rechnung.pdf → Rechnungen", ab_).endswith("ib_Rechnung.pdf")
+    assert protokoll_datei("Zu prüfen: a.pdf – unsicher", ab_) == ""
+    from protokoll_ki import ablage as ab
+    erk = {"art": "Rechnung", "absender": "ib datentechnik", "datum": "2026-12-19", "ziel": "Rechnungen", "sicher": 95}
+    vs = ab.entscheiden("/e/a.pdf", erk, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)
+    assert vs["ziel"].startswith("Rechnungen/2026/"), vs["ziel"]
+    erk2 = dict(erk, ziel="Buchhaltung/Lieferanten")    # einen ANDEREN vorhandenen Ordner nimmt sie weiter
+    assert ab.entscheiden("/e/a.pdf", erk2, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"] == "Buchhaltung/Lieferanten"
+
+
+def test_ordner_hineinziehen(tmp_path):
+    """Frage des Chefs (20.12.): ein ganzer Ordner mit Mails/Dateien aus dem Finder — alles darin wird abgelegt, auch gleich benannte."""
+    from PySide6.QtCore import QMimeData, QUrl
+    from protokoll_ki.ablage_dienst import Ablage
+    from protokoll_ki.seite_ablage import AblageSeite
+    q = tmp_path / "Gesichert"; (q / "unter").mkdir(parents=True)
+    (q / "a.eml").write_bytes(b"x" * 300); (q / "unter" / "a.eml").write_bytes(b"y" * 300); (q / "notiz.xyz").write_bytes(b"z")
+    a = Ablage(tmp_path / "z", modell_holen=None, ocr=lambda png: "")
+    s = AblageSeite(a, "")
+    gesehen = []
+    s._im_hintergrund = lambda d, o=None: gesehen.extend(d)
+    m = QMimeData(); m.setUrls([QUrl.fromLocalFile(str(q))])
+    assert s.hineinziehen(m) == 2
+    assert sorted(p.name for p in gesehen) == ["a (2).eml", "a.eml"] or len({p.name for p in gesehen}) == 2

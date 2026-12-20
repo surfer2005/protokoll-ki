@@ -17,9 +17,34 @@ from .bausteine import Schalter
 from .seite_protokolle import karte, leise
 
 
+def mailablage_frei(p: Path) -> Path:
+    """Freier Name im Zwischenordner (zwei gleich benannte Dateien aus verschiedenen Unterordnern überschreiben sich nicht)."""
+    from .mailablage import frei
+    return frei(p)
+
+
+def protokoll_datei(text: str, abgelegt: dict) -> str:
+    """Protokollzeile „Abgelegt: <Name> → <Ordner>“ → Pfad der abgelegten Datei (aus dem Verlauf), sonst ""."""
+    if not text.startswith("Abgelegt: ") or " → " not in text:
+        return ""
+    return abgelegt.get(text[len("Abgelegt: "):].rsplit(" → ", 1)[0], "") or ""
+
+
+def ergebnis_text(name: str, r) -> str:
+    """Eine Zeile für die Fläche „Hierher ziehen“: wohin es ging (Peter 20.12.: „Fortschritt, am besten auch wohin es ging“)."""
+    if not r:
+        return f"– {name}: schon bekannt, nicht noch einmal abgelegt"
+    if "je_teil" in r:                                   # Mail: PDF + Anhänge
+        zeilen = [ergebnis_text(t.get("name", "Teil"), t) for t in r["je_teil"]] or [f"– {name}: leer"]
+        return f"✉ {name}\n" + "\n".join(zeilen)
+    if r.get("id"):
+        return f"⚠ {r.get('name') or name}: wartet unter „Zu prüfen“"
+    return f"✓ {r.get('name') or name} → {r.get('ziel') or 'abgelegt'}"
+
 class AblageSeite(QWidget):
     eingaenge_geaendert = Signal()
     _versprochen = Signal(str, str)          # (Pfad, Fehler) — aus Mail/Outlook gezogene Mail, aus dem Faden von macOS
+    fortschritt = Signal(str)                # was gerade mit Hineingezogenem passiert → Fläche „Hierher ziehen“ (Peter 20.12.)
 
     def __init__(self, ablage, wer: str = ""):
         super().__init__()
@@ -55,7 +80,7 @@ class AblageSeite(QWidget):
         self.reiter.addTab(vw, "Verlauf")
         self.regeln_w = QWidget(); self._regeln_bauen(); self.reiter.addTab(self.regeln_w, "Regeln")
         # Protokoll (0.1.7): was Fenster und Hintergrunddienst getan haben — gelesen, abgelegt, zu prüfen, Fehler
-        self.prot = QTableWidget(0, 3); self.prot.setHorizontalHeaderLabels(["Wann", "Wer", "Was"])
+        self.prot = QTableWidget(0, 4); self.prot.setHorizontalHeaderLabels(["Wann", "Wer", "Was", ""])
         self.prot.verticalHeader().hide(); self.prot.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.prot.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         pw = QWidget(); pl = QVBoxLayout(pw); pl.setContentsMargins(0, 0, 0, 0); pl.addWidget(self.prot, 1)
@@ -262,7 +287,11 @@ class AblageSeite(QWidget):
             if h.get("zurueck"):
                 self.verlauf.setItem(i, 4, QTableWidgetItem("rückgängig gemacht"))
             else:
-                b = QPushButton("Rückgängig"); b.clicked.connect(lambda _=False, h=h: self._zurueck(h)); self.verlauf.setCellWidget(i, 4, b)
+                zelle = QWidget(); zl = QHBoxLayout(zelle); zl.setContentsMargins(2, 2, 2, 2); zl.setSpacing(4)
+                if h.get("ziel_pfad"):              # zur Kontrolle direkt zur abgelegten Datei (Peter 20.12.)
+                    f = QPushButton("Im Finder"); f.clicked.connect(lambda _=False, p=h["ziel_pfad"]: self._im_finder(p)); zl.addWidget(f)
+                b = QPushButton("Rückgängig"); b.clicked.connect(lambda _=False, h=h: self._zurueck(h)); zl.addWidget(b)
+                self.verlauf.setCellWidget(i, 4, zelle)
         self.verlauf.resizeRowsToContents()
 
     def _zurueck(self, h):
@@ -352,10 +381,23 @@ class AblageSeite(QWidget):
     def _protokoll_zeigen(self):
         z = self.a.z.get("protokoll", [])[:200]
         self.prot.setRowCount(len(z))
+        abgelegt = {h.get("name"): h.get("ziel_pfad") for h in self.a.z.verlauf()[:2000] if h.get("ziel_pfad") and not h.get("zurueck")}
         for i, p in enumerate(z):
             for j, k in enumerate(("zeit", "wer", "text")):
                 self.prot.setItem(i, j, QTableWidgetItem(str(p.get(k, ""))))
-        self.prot.resizeColumnToContents(0); self.prot.resizeColumnToContents(1)
+            self.prot.removeCellWidget(i, 3)
+            pfad = protokoll_datei(str(p.get("text", "")), abgelegt)
+            if pfad:                                 # „Abgelegt: Name → Ordner“ → direkt zur Datei (Peter 20.12.)
+                b = QPushButton("Im Finder"); b.clicked.connect(lambda _=False, x=pfad: self._im_finder(x)); self.prot.setCellWidget(i, 3, b)
+        self.prot.resizeColumnToContents(0); self.prot.resizeColumnToContents(1); self.prot.resizeColumnToContents(3)
+
+    def _im_finder(self, pfad: str) -> None:
+        if not Path(pfad).exists():
+            QMessageBox.information(self, "Im Finder", f"Die Datei liegt nicht mehr dort:\n{pfad}"); return
+        import sys
+        if sys.platform == "darwin":
+            from . import macos
+            macos.im_finder_zeigen(pfad)
 
     def _kurz_zeigen(self):
         ein = self.a.z.eingaenge(); st = self.a.z.get("eingang_stand", {})
@@ -405,16 +447,25 @@ class AblageSeite(QWidget):
         return {**e, "kopie": False}
 
     def _im_hintergrund(self, dateien: list[Path], ordner: Path | None = None):
+        """Hineingezogenes nacheinander ablegen — EINE Warteschlange, auch wenn mehrere Mails einzeln ankommen (Frage des Chefs 20.12.:
+        „gehen auch mehrere Mails auf einmal?“). Vorher bekam jede ankommende Mail ihren eigenen Faden und das Modell las parallel."""
+        import queue
         import threading
-        e = self._mail_eingang()
+        if not hasattr(self, "_schlange"):
+            self._schlange = queue.Queue()
 
-        def los():
-            for d in dateien:
-                try:
-                    self.a.verarbeiten(e, d)
-                except Exception as ex:  # noqa: BLE001
-                    self.a.melden(f"{d.name}: {ex}")
-        threading.Thread(target=los, daemon=True).start()
+            def arbeiter():
+                while True:
+                    d = self._schlange.get()
+                    rest = self._schlange.qsize()
+                    self.fortschritt.emit(f"⟳ liest {d.name} …" + (f" (noch {rest} danach)" if rest else ""))
+                    try:
+                        self.fortschritt.emit(ergebnis_text(d.name, self.a.verarbeiten(self._mail_eingang(), d)))
+                    except Exception as ex:  # noqa: BLE001
+                        self.a.melden(f"{d.name}: {ex}"); self.fortschritt.emit(f"✕ {d.name}: {ex}")
+            threading.Thread(target=arbeiter, daemon=True).start()
+        for d in dateien:
+            self._schlange.put(d)
 
     def dragEnterEvent(self, e):
         e.acceptProposedAction()
@@ -433,8 +484,11 @@ class AblageSeite(QWidget):
         for u in (mime.urls() if mime.hasUrls() else []):
             if u.isLocalFile():
                 p = Path(u.toLocalFile())
-                if p.is_file() and p.suffix.lower() in ab.DATEITYPEN:
-                    ziel = ordner / p.name; _sh.copy2(p, ziel); dateien.append(ziel)   # Kopie — das Original bleibt, wo es war
+                # ein ganzer Ordner aus dem Finder (z. B. gesicherte Mails): alles darin, auch in Unterordnern (Frage des Chefs 20.12.)
+                kandidaten = sorted(x for x in p.rglob("*") if x.is_file() and not x.name.startswith(".")) if p.is_dir() else [p]
+                for q in kandidaten:
+                    if q.is_file() and q.suffix.lower() in ab.DATEITYPEN and len(dateien) < 500:
+                        ziel = mailablage_frei(ordner / q.name); _sh.copy2(q, ziel); dateien.append(ziel)   # Kopie — das Original bleibt
         versprochen = 0
         if not dateien and sys.platform == "darwin":
             from . import macos
@@ -444,9 +498,12 @@ class AblageSeite(QWidget):
                 QMessageBox.warning(self, "Ablegen", f"Die Mail ließ sich nicht übernehmen: {ex}"); return 0
         if dateien:
             self.a.melden(f"{len(dateien)} Datei(en) hineingezogen – werden abgelegt")
+            self.fortschritt.emit(f"⟳ {len(dateien)} Datei(en) übernommen")
             self._im_hintergrund(dateien)
         elif versprochen:
-            self.a.melden(f"{versprochen} Mail(s) hineingezogen – werden geholt und abgelegt")
+            namen = ", ".join(getattr(macos.versprochene_dateien, "namen", []) or []) or f"{versprochen} Element(e)"
+            self.a.melden(f"Hineingezogen: {namen} – wird geholt und abgelegt")
+            self.fortschritt.emit(f"⟳ wird geholt: {namen} …")
         else:
             QMessageBox.information(self, "Ablegen", "Damit kann die App nichts anfangen. Mails aus Apple Mail oder Outlook und Dateien aus "
                                     "dem Finder lassen sich hierher ziehen.")
@@ -454,7 +511,7 @@ class AblageSeite(QWidget):
 
     def _versprochen_da(self, pfad: str, fehler: str) -> None:
         if not pfad:
-            self.a.melden(f"Mail kam nicht an: {fehler or 'unbekannt'}"); return
+            self.a.melden(f"Mail kam nicht an: {fehler or 'unbekannt'}"); self.fortschritt.emit(f"✕ Mail kam nicht an: {fehler or 'unbekannt'}"); return
         p = Path(pfad)
         if p.suffix.lower() not in ab.DATEITYPEN:
             self.a.melden(f"{p.name}: diese Art Datei kann die App nicht ablegen"); return

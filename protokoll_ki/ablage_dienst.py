@@ -143,6 +143,20 @@ def kennzeichen(p: Path) -> str:
     return f"{st.st_size}:{int(st.st_mtime)}"
 
 
+def kommentar_setzen(pfad: str, text: str) -> None:
+    """Finder-Kommentar (sichtbar unter „Informationen“, die Spotlight-Suche findet ihn). Nur am Mac, Fehler stören nicht."""
+    import sys
+    if sys.platform != "darwin":
+        return
+    try:
+        import subprocess
+        esc = text.replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.run(["osascript", "-e", f'tell application "Finder" to set comment of (POSIX file "{pfad.replace(chr(34), "")}" as alias) to "{esc}"'],
+                       capture_output=True, timeout=20, check=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class Ablage:
     """Verarbeitung (von Dienst und Fenster benutzt)."""
 
@@ -218,7 +232,7 @@ class Ablage:
         return (p.suffix.lower() in ab.DATEITYPEN and not n.startswith(".") and not n.startswith("~$")
                 and not n.endswith((".download", ".crdownload", ".part", ".tmp")))
 
-    def verarbeiten(self, eingang: dict, pfad: Path) -> dict | None:
+    def verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "") -> dict | None:
         """Eine Datei lesen, entscheiden, ablegen oder vorschlagen → Verlaufseintrag bzw. Vorschlag (None = übersprungen).
         Während des Lesens steht „liest gerade …“ im Stand (Ablage-Seite und Menüleiste, 0.1.7 — Peter 19.12.: man sah nicht, dass etwas läuft)."""
         pfad = Path(pfad)
@@ -227,7 +241,7 @@ class Ablage:
         self.z.set("arbeitet", {"datei": pfad.name, "eingang": eingang.get("name", ""), "seit": time.time()})
         self._stand_still()
         try:
-            return self._verarbeiten(eingang, pfad)
+            return self._verarbeiten(eingang, pfad, art_vorgabe)
         finally:
             self.z.set("arbeitet", {"datei": "", "eingang": eingang.get("name", ""), "seit": time.time()} if self._durchsehen_laeuft else {})
             self._stand_still()
@@ -238,7 +252,7 @@ class Ablage:
         except Exception:  # noqa: BLE001
             pass
 
-    def _verarbeiten(self, eingang: dict, pfad: Path) -> dict | None:
+    def _verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "") -> dict | None:
         try:
             kz = kennzeichen(pfad)
         except OSError:
@@ -280,6 +294,8 @@ class Ablage:
         e = self.z.einstellung()
         basis = pfad_aufloesen(e["ziel_basis"])
         erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
+        if art_vorgabe:                                  # Anhang einer Werbe-Mail → mit in „Werbung“ (Peter 20.12.)
+            erk = {**erk, "art": art_vorgabe, "ziel": "", "wie": f"Anhang einer {art_vorgabe}-Mail"}
         vs = ab.entscheiden(str(pfad), erk, self.z.regeln(), eingang, e["muster"], text, e.get("art_ordner"), self.uhr())
         vs["pruefsumme"] = summe
         vs["text"] = str(text or "")[:1500]                 # für „Wo liegt …?“ im Chat (sucht auch im Inhalt, 0.1.8)
@@ -335,7 +351,8 @@ class Ablage:
         arbeit = self.z.o / "mailteile" / secrets.token_hex(4)
         arbeit.mkdir(parents=True, exist_ok=True)
         try:
-            teile = mailablage.zerlegen(pfad, arbeit)
+            m, mail_pdf_pfad, anhaenge = mailablage.zerlegen_teile(pfad, arbeit)
+            teile = [mail_pdf_pfad] + [a for _, a in anhaenge]
         except Exception as ex:  # noqa: BLE001
             self.melden(f"Mail {pfad.name}: konnte nicht gelesen werden ({ex})")
             with self.z.sperre():
@@ -351,11 +368,36 @@ class Ablage:
                 pass
         self.melden(f"Mail {pfad.name}: PDF der Mail + {len(teile) - 1} Anhang/Anhänge – werden abgelegt")
         teil_eingang = {**eingang, "kopie": False}           # die Teile gehören der App → immer verschieben
-        ergebnis = {}
-        for t in teile:
-            r = self.verarbeiten(teil_eingang, t)
-            ergebnis = ergebnis or (r or {})
-        return {"mail": pfad.name, "teile": len(teile), **({"id": ergebnis.get("id")} if ergebnis.get("id") else {})}
+        # Erst die Anhänge, dann die Mail-PDF mit „Anhang → wohin“ (Peter 20.12.); jeder abgelegte Anhang bekommt einen
+        # Finder-Kommentar, aus welcher Mail er stammt und wo die Mail liegt.
+        ergebnisse = []; wohin = {}
+        # Ist die Mail selbst Werbung, gehen ihre Anhänge (oft Prospekte) mit dorthin — dafür die Mail einmal vorab lesen.
+        art_vorgabe = ""
+        if anhaenge and self.modell_holen:
+            try:
+                mailablage.mail_pdf(m, mail_pdf_pfad)
+                eng = self.modell_holen()
+                vorab, _ = erkennen(mail_pdf_pfad, eng.json_fragen if eng else None, self.ocr, pfad_aufloesen(self.z.einstellung()["ziel_basis"]))
+                if vorab.get("art") == "Werbung":
+                    art_vorgabe = "Werbung"
+            except Exception:  # noqa: BLE001
+                pass
+        for name, t in anhaenge:
+            r = self.verarbeiten(teil_eingang, t, art_vorgabe) or {}
+            ergebnisse.append(r)
+            wohin[name] = (f"{r['ziel']}/{r['name']}" if r.get("ziel_pfad") else
+                           "wartet unter „Zu prüfen“" if r.get("id") else "nicht abgelegt (schon bekannt)")
+        mailablage.mail_pdf(m, mail_pdf_pfad, wohin or None)
+        rm = self.verarbeiten(teil_eingang, mail_pdf_pfad) or {}
+        mail_ort = f"{rm['ziel']}/{rm['name']}" if rm.get("ziel_pfad") else ("wartet unter „Zu prüfen“" if rm.get("id") else "")
+        datum = m["datum"].strftime("%d.%m.%Y") if m.get("datum") else ""
+        for r in ergebnisse:
+            if r.get("ziel_pfad"):
+                kommentar_setzen(r["ziel_pfad"], f"aus Mail: {m.get('von_name') or m.get('von') or ''}, {datum}, „{m.get('betreff', '')}“"
+                                 + (f" – Mail liegt in {mail_ort}" if mail_ort else ""))
+        je_teil = [rm] + ergebnisse
+        ergebnis = next((r for r in je_teil if r), {})
+        return {"mail": pfad.name, "teile": len(teile), "je_teil": je_teil, **({"id": ergebnis.get("id")} if ergebnis.get("id") else {})}
 
     def _verlauf_dazu(self, h: dict) -> None:
         v = self.z.verlauf(); v.insert(0, h); self.z.set("verlauf", v[:MAX_VERLAUF])

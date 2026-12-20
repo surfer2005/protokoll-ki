@@ -21,14 +21,16 @@ from pathlib import Path
 SCHWELLE = 80                       # ab dieser Sicherheit legt ein automatischer Eingang selbst ab
 REGEL_SICHER = 99
 ARTEN = ["Rechnung", "Gutschrift", "Mahnung", "Lieferschein", "Angebot", "Auftrag", "Vertrag", "Versicherung", "Bescheid", "Steuer",
-         "Kontoauszug", "Personal", "Arzt", "Protokoll", "Bericht", "Präsentation", "Mail", "Brief", "Quittung", "Foto", "Sonstiges"]
+         "Kontoauszug", "Personal", "Arzt", "Protokoll", "Bericht", "Präsentation", "Mail", "Brief", "Quittung", "Foto", "Werbung", "Sonstiges"]
 # Woran die KI die Arten unterscheidet (0.1.7, Peter 19.12.: Besprechungsprotokolle landeten nicht sauber, Versicherung in drei Ordnern)
 ART_HINWEIS = ("Protokoll = Besprechungsprotokoll, Telefonnotiz, Gesprächs-/Aktennotiz, Mail-Notiz. Versicherung = alles einer Versicherung "
                "(Police, Beitrag, Schaden, Schreiben). Steuer = Finanzamt, Steuerbescheid, Steuererklärung, Steuerberater. Bescheid = übrige "
                "Behörden (Genehmigung, Gebühren, Amt). Mahnung = Zahlungserinnerung/Mahnung. Kontoauszug = Bank, Kreditkarte. Personal = "
                "Arbeitsvertrag, Lohn/Gehalt, Bewerbung, Zeugnis, Krankmeldung eines Mitarbeiters. Arzt = Arztbrief, Befund, Rezept, "
                "Arztrechnung. Bericht = Gutachten, Prüfbericht, Auswertung. Präsentation = Folien, Sitzungsunterlagen. Mail = ausgedruckte "
-               "E-Mail (oben „E-Mail“ mit Von/An/Datum/Betreff) — außer sie ist selbst eindeutig eine der anderen Arten.")
+               "E-Mail (oben „E-Mail“ mit Von/An/Datum/Betreff) — außer sie ist selbst eindeutig eine der anderen Arten. "
+               "Werbung = Newsletter, Prospekt, Werbeangebot ohne Bezug zu einem Auftrag, Gewinnspiel, Massenmail, und Inhalt ohne "
+               "erkennbaren Sinn (0.1.11, Peter 20.12.) — ein Angebot auf eine Anfrage ist Angebot, keine Werbung.")
 DATEITYPEN = (".pdf", ".jpg", ".jpeg", ".png", ".heic",              # 0.1.3: dazu Office, Mac (iWork) und Text — s. dokumente_lesen.py
               ".xlsx", ".xlsm", ".xls", ".docx", ".doc", ".rtf", ".odt", ".pages", ".numbers", ".key", ".csv", ".txt",
               ".tif", ".tiff", ".webp", ".gif", ".bmp", ".xml", ".eml", ".msg", ".pptx", ".ppt", ".ods", ".odp", ".html", ".htm", ".md")
@@ -43,7 +45,8 @@ ART_ORDNER = {"Rechnung": "Rechnungen/{Jahr}/{Absender}", "Gutschrift": "Rechnun
               "Mahnung": "Rechnungen/{Jahr}/{Absender}", "Versicherung": "Versicherungen/{Absender}/{Jahr}",
               "Bescheid": "Bescheide/{Jahr}/{Absender}", "Steuer": "Steuer/{Jahr}", "Kontoauszug": "Bank/{Jahr}-{Monat}",
               "Personal": "Personal/{Jahr}", "Arzt": "Arzt/{Jahr}", "Protokoll": "Protokolle/{Jahr}", "Bericht": "Berichte/{Jahr}",
-              "Präsentation": "Präsentationen/{Jahr}", "Mail": "Mails/{Jahr}/{Absender}"}
+              "Präsentation": "Präsentationen/{Jahr}", "Mail": "Mails/{Jahr}/{Absender}",
+              "Werbung": "Werbung/{Jahr}"}       # nie löschen — ein Fehlgriff der KI bleibt auffindbar (Peter 20.12.)
 NACHT_VON, NACHT_BIS = uhrzeit(22, 0), uhrzeit(6, 0)
 
 
@@ -188,11 +191,17 @@ def entscheiden(datei: str, erk: dict, regeln: list[dict], eingang: dict, muster
         ordner = {**ART_ORDNER, **(art_ordner or {})}            # gespeicherte Einstellung ergänzt um neue Arten (0.1.7)
         ziel = ziel_fuellen(ordner.get(art, ART_ORDNER["Sonstiges"]), erk, heute)
     if erk.get("ziel"):                                  # die KI hat einen vorhandenen Ordner genannt
-        ziel = str(erk["ziel"]).strip("/")
+        genannt = str(erk["ziel"]).strip("/")
+        # … aber nur den OBERordner des eingestellten Musters („Rechnungen“ statt „Rechnungen/2026/Firma“) → das Muster gilt
+        # (Peter 20.12.: „war das nicht so, dass die Rechnungen nach Firma sortiert werden?“)
+        if not (ziel and ziel.lower().startswith(genannt.lower() + "/")):
+            ziel = genannt
     if not bekannt(art):
         ziel = ""
     wie = erk.get("wie") or "KI"
     auto = bool(eingang.get("auto")) and sicher >= SCHWELLE and bool(ziel)
+    if art == "Werbung" and not auto:
+        wie = f"vielleicht Werbung – {wie}"
     return {"datei": datei, "erkennung": erk, "name": name, "ziel": ziel, "wie": wie, "sicher": sicher, "automatisch": auto}
 
 

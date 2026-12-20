@@ -86,3 +86,4 @@ Austausch: `DRITTANBIETER.md`, Lizenztexte in `LIZENZEN/` (in der App unter `Con
 - **0.1.10:** „Neues Protokoll“ nicht mehr in der Seitenleiste — ein Protokoll entsteht im Chat (aufnehmen, erzählen oder Tonaufnahme auf die
   Fläche in der Seitenleiste ziehen → Abschrift im Chat → „Protokoll erstellen“); ein geöffnetes Protokoll zeigt nur „Entwurf prüfen · Freigegeben“.
   Knopf „Scannen …“ auf der Ablage-Seite entfernt (steht in der Seitenleiste).
+- **0.1.11:** Mails aus Apple Mail kommen an (die App sieht selbst im Zielordner nach, macOS meldet nach 60 s fälschlich „-1001“), Anhänge auch in verschachtelten Mails; Bildschirmfoto direkt aus dem Vorschaubild; Fortschritt und Ziel in „Hierher ziehen“; „Im Finder“ in Protokoll und Verlauf; Rechnungen wieder nach Jahr/Firma; Mail-PDF nennt das Ziel jedes Anhangs, Anhänge mit Finder-Kommentar; mehrere Mails nacheinander, ganze Ordner; neue Art „Werbung“ (Peter 20.12.).

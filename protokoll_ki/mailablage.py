@@ -51,22 +51,30 @@ def mail_lesen(datei: Path) -> dict:
         if teil.get_content_type() == "text/html":
             from .dokumente_lesen import ohne_tags
             text = ohne_tags(text)
-    anh = []
-    for a in m.iter_attachments():
+    anh = []; gesehen = set()
+    # ALLE Teile durchgehen, nicht nur die obersten (iter_attachments): Apple Mail steckt Anhänge in multipart/alternative →
+    # multipart/mixed, dort fand die App sie nicht — die Mail-PDF zeigte „Anhänge: –“ (Peter 20.12., „Biochemie__2027.docx“).
+    for a in m.walk():
+        if a.is_multipart() or a is teil:
+            continue
         name = a.get_filename()
+        if not name:
+            continue
         try:
             daten = a.get_payload(decode=True) or b""
         except Exception:  # noqa: BLE001
             daten = b""
-        if name and daten:
-            anh.append((name, daten))
+        if daten and (name, len(daten)) not in gesehen:
+            gesehen.add((name, len(daten))); anh.append((name, daten))
     try:
         datum = parsedate_to_datetime(m.get("date")) if m.get("date") else None
     except (TypeError, ValueError):
         datum = None
     name, adr = parseaddr(str(m.get("from", "")))
+    # Apple Mail setzt im Text ein Platzhalterzeichen (U+FFFC) an die Stelle jedes Anhangs — im PDF erschien es als „■■“
+    text = str(text or "").replace("\ufffc", "").replace("\u2028", "\n")
     return {"von": adr, "von_name": name or adr, "an": str(m.get("to", "")), "datum": datum, "betreff": str(m.get("subject", "")),
-            "text": str(text or ""), "anhaenge": anh}
+            "text": text, "anhaenge": anh}
 
 
 def _msg_lesen(p: Path) -> dict:
@@ -100,8 +108,9 @@ def _msg_lesen(p: Path) -> dict:
 
 
 # ---------- Zerlegen ----------
-def mail_pdf(m: dict, ziel: Path) -> Path:
-    """Mail als PDF: Kopf (Von, An, Datum, Betreff, Anhänge) und der Text."""
+def mail_pdf(m: dict, ziel: Path, wohin: dict | None = None) -> Path:
+    """Mail als PDF: Kopf (Von, An, Datum, Betreff, Anhänge) und der Text. `wohin` {Anhangname: Text} — wo jeder Anhang abgelegt
+    wurde (Peter 20.12.: „Gäbe es hier die Möglichkeit zu sagen, wo der Inhalt gelandet ist?“)."""
     from xml.sax.saxutils import escape
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet
@@ -112,7 +121,12 @@ def mail_pdf(m: dict, ziel: Path) -> Path:
     teile = [Paragraph("E-Mail", st["Title"])]
     for k, v in (("Von", f"{m.get('von_name', '')} &lt;{escape(m.get('von', ''))}&gt;" if m.get("von") else escape(m.get("von_name", ""))),
                  ("An", escape(m.get("an", ""))), ("Datum", datum), ("Betreff", escape(m.get("betreff", ""))),
-                 ("Anhänge", escape(", ".join(n for n, _ in m.get("anhaenge", [])) or "–"))):
+                 ("Anhänge", "" if wohin else escape(", ".join(n for n, _ in m.get("anhaenge", [])) or "–"))):
+        if k == "Anhänge" and wohin:
+            teile.append(Paragraph("<b>Anhänge:</b>", st["Normal"]))
+            for n, w in wohin.items():
+                teile.append(Paragraph(f"&nbsp;&nbsp;• {escape(n)} → {escape(w)}", st["Normal"]))
+            continue
         teile.append(Paragraph(f"<b>{k}:</b> {v}", st["Normal"]))
     teile.append(Spacer(1, 6 * mm))
     for absatz in re.split(r"\n\s*\n", str(m.get("text") or "").strip())[:400]:
@@ -121,6 +135,23 @@ def mail_pdf(m: dict, ziel: Path) -> Path:
                             title=m.get("betreff", ""), author=m.get("von_name", ""))
     doc.build(teile)
     return ziel
+
+
+def zerlegen_teile(datei: Path, ziel_ordner: Path) -> tuple[dict, Path, list[tuple[str, Path]]]:
+    """Wie zerlegen, aber die Mail-PDF wird noch NICHT geschrieben (erst, wenn feststeht, wo die Anhänge liegen) →
+    (Mail, Pfad für die Mail-PDF, [(Anhangname, Datei), …])."""
+    m = mail_lesen(datei)
+    tag = (m["datum"] or datetime.fromtimestamp(Path(datei).stat().st_mtime)).strftime("%Y-%m-%d")
+    von = _sauber(m.get("von_name") or m.get("von"), 40)
+    ziel_ordner = Path(ziel_ordner)
+    pdf = frei(ziel_ordner / f"{tag} {MAIL_PDF} {von} – {_sauber(m.get('betreff'))}.pdf")
+    anh = []
+    for name, daten in m.get("anhaenge", []):
+        if Path(name).suffix.lower() in (".p7s", ".asc", ".ics", ".vcf") or len(daten) < 200:
+            continue
+        p = frei(ziel_ordner / f"{tag} Anhang {_sauber(Path(name).stem)}{Path(name).suffix.lower()}")
+        p.write_bytes(daten); anh.append((name, p))
+    return m, pdf, anh
 
 
 def zerlegen(datei: Path, ziel_ordner: Path) -> list[Path]:
