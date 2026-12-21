@@ -88,3 +88,21 @@ def test_gleiche_knoepfe_in_allen_tabellen():
     src = (Path(__file__).parents[1] / "protokoll_ki" / "seite_ablage.py").read_text("utf-8")
     assert "setCellWidget(i, 4, zelle)" not in src and 'QPushButton("Öffnen")' not in src and 'QPushButton("Löschen")' not in src
     assert src.count("zeilen_knoepfe(") >= 4
+
+
+def test_gleichzeitig_schreiben_ohne_fehler(tmp_path):
+    """Mac-Bau 21.12.: zwei Fäden schrieben stand.json gleichzeitig über DIESELBE Zwischendatei → FileNotFoundError."""
+    import threading
+    from protokoll_ki.ablage_dienst import Zustand
+    z = Zustand(tmp_path)
+    fehler = []
+
+    def los(i):
+        try:
+            for k in range(200):
+                z.set("stand", {"i": i, "k": k})
+        except Exception as ex:  # noqa: BLE001
+            fehler.append(ex)
+    fs = [threading.Thread(target=los, args=(i,)) for i in range(6)]
+    [f.start() for f in fs]; [f.join() for f in fs]
+    assert fehler == [] and z.get("stand", {})["k"] == 199

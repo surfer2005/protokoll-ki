@@ -42,7 +42,9 @@ def _lesen(p: Path, leer):
 
 def _schreiben(p: Path, d) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    # eigene Zwischendatei je Prozess UND Faden: Fenster, Beobachter und Nachholen schreiben stand.json gleichzeitig — mit nur der
+    # Prozessnummer nahm der eine dem anderen die Zwischendatei weg (FileNotFoundError im Mac-Bau 21.12.)
+    tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.{secrets.token_hex(3)}.tmp")
     tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
     try:
         os.chmod(tmp, 0o600)
