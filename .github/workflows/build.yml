@@ -68,6 +68,20 @@ jobs:
           grep -q "Start-Prüfung: ok" start.log
           PROTOKOLL_KI_GITHUB_TOKEN="${{ github.token }}" "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --update-pruefen | tee update.log
           grep -q "Update-Prüfung: ok" update.log
+      - name: Freigeben → PDF und Word im Speicherort → Versand mit Anhang (echter Ordner ~/Documents/Protokolle)
+        env:
+          PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-freigabe
+        run: |
+          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --freigabe-pruefen bilder-freigabe 2>&1 | tee freigabe.log
+          grep -q "Freigabe-Prüfung: ok" freigabe.log
+          ls -la ~/Documents/Protokolle
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bilder-freigabe
+          path: |
+            bilder-freigabe
+            freigabe.log
       - name: Bilder jeder Seite (hell und dunkel)
         env:
           PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-bilder

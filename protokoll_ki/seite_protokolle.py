@@ -607,8 +607,14 @@ class NeuesProtokoll(QWidget):
         except LueckenFehler as ex:
             QMessageBox.information(self, "Freigeben", str(ex)); return
         except ausgabe.SpeicherFehler as ex:
-            QMessageBox.warning(self, "Speichern", f"Freigegeben, aber nicht gespeichert: {ex}\nDie Dateien lassen sich nach dem Verbinden "
-                                "über „Im Finder zeigen“ neu erzeugen."); self.p = self.wb.protokolle.laden(self.p["id"])
+            QMessageBox.warning(self, "Speichern", f"Freigegeben, aber nicht gespeichert: {ex}\n\nDanach über „Im Finder zeigen“ die Dateien erneut erzeugen."); self.p = self.wb.protokolle.laden(self.p["id"])
+        except Exception as ex:  # noqa: BLE001 — Freigeben darf nie still scheitern (Peter 21.12.)
+            import logging
+            logging.getLogger("protokoll_ki").exception("Freigeben fehlgeschlagen")
+            QMessageBox.warning(self, "Freigeben", f"Freigeben hat nicht geklappt: {type(ex).__name__}: {ex}")
+            self.p = self.wb.protokolle.laden(self.p["id"]) or self.p
+            if self.p.get("stand") != "freigegeben":
+                return
         self._seite_rechts(); self.schritt(4)
         if self.cfg_holen().get("versand_auto", True) is not False:
             self.versand.oeffnen(self.p)

@@ -392,6 +392,17 @@ def main():
         QTimer.singleShot(1500, lambda: (print("Bilder:", len(alle(app, f, _P(ziel)))), f.beenden()))
         app.exec()
         return
+    if "--freigabe-pruefen" in sys.argv:           # Bau-Prüfung (21.12.): Freigeben → PDF/Word im Speicherort → Versand mit Anhang
+        i = sys.argv.index("--freigabe-pruefen")
+        ziel = sys.argv[i + 1] if i + 1 < len(sys.argv) else "bilder-freigabe"
+        app = QApplication(sys.argv[:1])
+        f = Fenster(); f.resize(1440, 900); f.show()
+        from .pruefung_freigabe import pruefen
+        from pathlib import Path as _P
+        ergebnis = []
+        QTimer.singleShot(1500, lambda: (ergebnis.append(pruefen(app, f, _P(ziel))), f.beenden()))
+        app.exec()
+        sys.exit(0 if ergebnis and ergebnis[0] else 1)
     if "--update-pruefen" in sys.argv:             # Bau-Prüfung (Peter 19.12.): erreicht „Nach neuer Version suchen“ GitHub in der FERTIGEN App?
         from .aktualisieren import neueste
         print("Update-Prüfung: ok", neueste()["version"])

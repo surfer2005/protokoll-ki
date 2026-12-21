@@ -22,17 +22,34 @@ class SpeicherFehler(Exception):
     pass
 
 
+ERLAUBNIS = ("macOS erlaubt der App das Schreiben in diesen Ordner nicht. Bitte unter Systemeinstellungen → Datenschutz & Sicherheit → "
+             "Dateien und Ordner bei „Protokoll KI“ den Ordner (z. B. „Dokumente“) einschalten — oder unter Einstellungen → Speicherort "
+             "einen anderen Ordner wählen.")
+
+
+def _grund(ex: OSError) -> str:
+    """Schreibfehler verständlich: fehlende Erlaubnis (macOS-Datenschutz bzw. Rechte) mit dem Weg zur Einstellung."""
+    import errno
+    if isinstance(ex, PermissionError) or getattr(ex, "errno", None) in (errno.EPERM, errno.EACCES):
+        return f"{ERLAUBNIS} (Technisch: {ex})"
+    return str(ex)
+
+
 def ziel_ordner(pfad: str) -> Path:
     """Speicherort aus den Einstellungen → Ordner. Netzlaufwerk „smb://server/Freigabe/…“ muss im Finder verbunden sein
     (liegt dann unter /Volumes/Freigabe/…). Cloud: der Ordner, den iCloud/OneDrive auf dem Mac einbindet."""
     from .ablage_dienst import pfad_aufloesen
+    if not str(pfad or "").strip():
+        raise SpeicherFehler("Kein Speicherort eingetragen — bitte unter Einstellungen → Speicherort einen Ordner wählen.")
     p = pfad_aufloesen(pfad)
+    if not p.is_absolute():
+        raise SpeicherFehler(f"Speicherort „{pfad}“ ist kein vollständiger Ordnerpfad — bitte unter Einstellungen → Speicherort neu wählen.")
     if str(pfad).startswith("smb://") and not (len(p.parts) > 2 and Path("/Volumes", p.parts[2]).is_dir()):
         raise SpeicherFehler("Das Netzlaufwerk ist nicht verbunden — im Finder mit „Gehe zu → Mit Server verbinden …“ öffnen.")
     try:
         p.mkdir(parents=True, exist_ok=True)
     except OSError as ex:
-        raise SpeicherFehler(f"Speicherort nicht beschreibbar: {ex}") from ex
+        raise SpeicherFehler(f"Speicherort nicht beschreibbar: {_grund(ex)}") from ex
     return p
 
 
@@ -301,10 +318,13 @@ def speichern(p: dict, v: dict, brief: dict, ordner: Path, pdf: bool = True, doc
     ordner.mkdir(parents=True, exist_ok=True)
     stamm = dateiname(p.get("datum", ""), p.get("titel", ""))
     raus = {}
-    if pdf:
-        raus["pdf"] = str(pdf_erstellen(p, v, brief, _frei(ordner / f"{stamm}.pdf")))
-    if docx:
-        raus["docx"] = str(docx_erstellen(p, v, brief, _frei(ordner / f"{stamm}.docx")))
+    try:
+        if pdf:
+            raus["pdf"] = str(pdf_erstellen(p, v, brief, _frei(ordner / f"{stamm}.pdf")))
+        if docx:
+            raus["docx"] = str(docx_erstellen(p, v, brief, _frei(ordner / f"{stamm}.docx")))
+    except OSError as ex:  # z. B. keine Schreibrechte, Platte voll, Netzlaufwerk weg — nie still scheitern
+        raise SpeicherFehler(f"Datei konnte nicht geschrieben werden. {_grund(ex)}") from ex
     return raus
 
 
