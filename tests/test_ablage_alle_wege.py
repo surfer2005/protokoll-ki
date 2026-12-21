@@ -88,7 +88,8 @@ def _prot(a):
 
 
 def _abgelegt(tmp_path):
-    return sorted(p for p in (tmp_path / "Ablage").rglob("*") if p.is_file()) if (tmp_path / "Ablage").exists() else []
+    # macOS legt im Zielordner .DS_Store an (Finder-Kommentar) — das ist keine abgelegte Datei
+    return sorted(p for p in (tmp_path / "Ablage").rglob("*") if p.is_file() and not p.name.startswith(".")) if (tmp_path / "Ablage").exists() else []
 
 
 # ---------- die Matrix: Quelle × Kopie/verschieben × Testbetrieb/automatisch × ohne/mit KI × Dateiart ----------
