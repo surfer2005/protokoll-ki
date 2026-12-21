@@ -60,3 +60,16 @@ def test_papierkorb_ohne_erlaubnis_deutsch(monkeypatch):
     monkeypatch.setattr(macos, "IST_MAC", True)
     with pytest.raises(PermissionError, match="Datenschutz & Sicherheit"):
         macos.in_papierkorb(__import__("pathlib").Path("/x/Rechnung.pdf"))
+
+
+def test_word_fehler_raeumt_pdf_weg_und_meldet(tmp_path, monkeypatch):
+    """Peter 21.12.: PDF geschrieben, Word scheiterte still → je Klick eine neue PDF-Kopie. Jetzt: nichts Halbes, Meldung mit Grund."""
+    def kaputt(*a, **k):
+        raise KeyError("default.docx")
+    monkeypatch.setattr(ausgabe, "docx_erstellen", kaputt)
+    p = {"datum": "2026-12-21", "titel": "Probe", "blatt": {"titel": "Probe", "abschnitte": {}}}
+    v = {"id": "x", "name": "x", "abschnitte": []}
+    for _ in range(3):
+        with pytest.raises(ausgabe.SpeicherFehler, match="Word-Datei konnte nicht erzeugt werden"):
+            ausgabe.speichern(p, v, {}, tmp_path)
+    assert list(tmp_path.iterdir()) == []

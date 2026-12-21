@@ -120,7 +120,14 @@ class Werkbank:
         return self.dateien_erzeugen(p)
 
     def dateien_erzeugen(self, p: dict) -> dict:
+        """Dateien zum freigegebenen Protokoll. Liegen sie schon vollständig vor (z. B. zweiter Klick auf „Im Finder zeigen“),
+        werden sie wiederverwendet statt eine weitere Kopie „(2)“ anzulegen."""
         cfg = self.cfg_holen()
+        s0 = speicher_aus(cfg)
+        d0 = p.get("dateien") or {}
+        soll = [k for k in ("pdf", "docx") if s0.get(k, True)]
+        if soll and all(d0.get(k) and Path(d0[k]).is_file() for k in soll):
+            return p
         s = speicher_aus(cfg)
         v = self.vorlagen.holen(p["vorlage"])
         ordner = ausgabe.ziel_ordner(s["pfad"])

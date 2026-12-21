@@ -313,7 +313,9 @@ def docx_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
 
 
 def speichern(p: dict, v: dict, brief: dict, ordner: Path, pdf: bool = True, docx: bool = True) -> dict:
-    """PDF und/oder Word in den Speicherort → {pdf: Pfad, docx: Pfad}. Nie überschreiben."""
+    """PDF und/oder Word in den Speicherort → {pdf: Pfad, docx: Pfad}. Nie überschreiben. Alles oder nichts: scheitert ein Teil,
+    werden die in diesem Aufruf schon geschriebenen Dateien wieder entfernt und es kommt ein SpeicherFehler mit Grund — sonst blieb
+    je Klick eine neue PDF-Kopie „(5)“, „(6)“ … liegen, während die App nichts anzeigte (Peter 21.12.)."""
     ordner = Path(ordner)
     ordner.mkdir(parents=True, exist_ok=True)
     stamm = dateiname(p.get("datum", ""), p.get("titel", ""))
@@ -323,8 +325,16 @@ def speichern(p: dict, v: dict, brief: dict, ordner: Path, pdf: bool = True, doc
             raus["pdf"] = str(pdf_erstellen(p, v, brief, _frei(ordner / f"{stamm}.pdf")))
         if docx:
             raus["docx"] = str(docx_erstellen(p, v, brief, _frei(ordner / f"{stamm}.docx")))
-    except OSError as ex:  # z. B. keine Schreibrechte, Platte voll, Netzlaufwerk weg — nie still scheitern
-        raise SpeicherFehler(f"Datei konnte nicht geschrieben werden. {_grund(ex)}") from ex
+    except Exception as ex:  # noqa: BLE001 — nie still scheitern, nichts Halbes liegen lassen
+        for x in raus.values():
+            try:
+                Path(x).unlink()
+            except OSError:
+                pass
+        teil = "Word" if "pdf" in raus or not pdf else "PDF"
+        if isinstance(ex, OSError):
+            raise SpeicherFehler(f"{teil}-Datei konnte nicht geschrieben werden. {_grund(ex)}") from ex
+        raise SpeicherFehler(f"{teil}-Datei konnte nicht erzeugt werden ({type(ex).__name__}: {ex}).") from ex
     return raus
 
 
