@@ -392,6 +392,13 @@ def main():
         QTimer.singleShot(1500, lambda: (print("Bilder:", len(alle(app, f, _P(ziel)))), f.beenden()))
         app.exec()
         return
+    if "--tests" in sys.argv:                      # Bau-Prüfung (21.12.): ALLE Prüfungen gegen die GEBAUTE App (Datendateien, versteckte Module)
+        import os as _os
+        from pathlib import Path as _P
+        _os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import pytest
+        wurzel = _P(getattr(sys, "_MEIPASS", _P(__file__).resolve().parents[1]))
+        sys.exit(pytest.main([str(wurzel / "tests"), "-q", "-p", "no:cacheprovider", "-p", "no:timeout", "--rootdir", str(wurzel)]))
     if "--freigabe-pruefen" in sys.argv:           # Bau-Prüfung (21.12.): Freigeben → PDF/Word im Speicherort → Versand mit Anhang
         i = sys.argv.index("--freigabe-pruefen")
         ziel = sys.argv[i + 1] if i + 1 < len(sys.argv) else "bilder-freigabe"

@@ -45,7 +45,8 @@ jobs:
             --hidden-import ScreenCaptureKit --hidden-import CoreMedia --hidden-import dispatch \
             --collect-submodules num2words --hidden-import xlrd --hidden-import olefile --hidden-import openpyxl --hidden-import docx \
             --add-data "protokoll_ki/web:protokoll_ki/web" --add-data "protokoll_ki/stimmen:protokoll_ki/stimmen" \
-            --add-data "LICENSE:." --add-data "DRITTANBIETER.md:." --add-data "LIZENZEN:LIZENZEN" start.py
+            --add-data "LICENSE:." --add-data "DRITTANBIETER.md:." --add-data "LIZENZEN:LIZENZEN" \
+            --add-data "tests:tests" --collect-all pytest --collect-all _pytest --collect-all pluggy --collect-all iniconfig --collect-all packaging start.py
           # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)
           P="dist/Protokoll KI.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
@@ -76,6 +77,14 @@ jobs:
           grep -q "Start-Prüfung: ok" start.log
           PROTOKOLL_KI_GITHUB_TOKEN="${{ github.token }}" "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --update-pruefen | tee update.log
           grep -q "Update-Prüfung: ok" update.log
+      - name: Alle Prüfungen in der GEBAUTEN App (fehlende Datendateien/Module fallen hier auf)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-tests
+          PROTOKOLL_KI_HEIM: ${{ runner.temp }}/heim-tests
+        run: |
+          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --tests 2>&1 | tee tests-app.log | tail -40
+          grep -E "[0-9]+ passed" tests-app.log && ! grep -E "[0-9]+ (failed|error)" tests-app.log
       - name: Freigeben → PDF und Word im Speicherort → Versand mit Anhang (echter Ordner ~/Documents/Protokolle)
         env:
           PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-freigabe
