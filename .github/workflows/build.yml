@@ -46,7 +46,12 @@ jobs:
             --collect-submodules num2words --hidden-import xlrd --hidden-import olefile --hidden-import openpyxl --hidden-import docx \
             --add-data "protokoll_ki/web:protokoll_ki/web" --add-data "protokoll_ki/stimmen:protokoll_ki/stimmen" \
             --add-data "LICENSE:." --add-data "DRITTANBIETER.md:." --add-data "LIZENZEN:LIZENZEN" \
+            --add-data "$(python -c 'import docx,os;print(os.path.dirname(docx.__file__))')/parts/__init__.py:docx/parts" \
+            --hidden-import email.mime.application --hidden-import email.mime.multipart --hidden-import email.mime.text \
             --add-data "tests:tests" --collect-all pytest --collect-all _pytest --collect-all pluggy --collect-all iniconfig --collect-all packaging start.py
+          # python-docx sucht seine Vorlagen über „docx/parts/../templates“ — ohne den Ordner docx/parts im Bündel scheiterte JEDE
+          # Word-Datei mit Kopfzeile (Peter 21.12.: Freigeben schrieb nur die PDF, je Klick eine neue Kopie). Hier hart geprüft:
+          test -f "dist/Protokoll KI.app/Contents/Resources/docx/parts/__init__.py" || test -f "dist/Protokoll KI.app/Contents/Frameworks/docx/parts/__init__.py"
           # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)
           P="dist/Protokoll KI.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
