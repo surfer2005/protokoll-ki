@@ -40,7 +40,12 @@ def neueste(holen=None) -> dict:
             roh = holen(API)
         else:                     # requests bringt die Zertifikate mit (certifi) — urllib fand sie in der gebauten App nicht (Peter 19.12.)
             import requests
-            r = requests.get(API, headers={"User-Agent": AGENT, "Accept": "application/vnd.github+json"}, timeout=20)
+            kopf = {"User-Agent": AGENT, "Accept": "application/vnd.github+json"}
+            if os.environ.get("PROTOKOLL_KI_GITHUB_TOKEN"):          # nur im Mac-Bau: geteilte Rechner treffen sonst die Abfragegrenze (403)
+                kopf["Authorization"] = "Bearer " + os.environ["PROTOKOLL_KI_GITHUB_TOKEN"]
+            r = requests.get(API, headers=kopf, timeout=20)
+            if r.status_code in (403, 429):
+                raise UpdateFehler("GitHub nimmt gerade zu viele Abfragen von diesem Anschluss an – bitte in einer Stunde noch einmal.")
             if r.status_code != 200:
                 raise UpdateFehler(f"GitHub antwortet mit {r.status_code}.")
             roh = r.content
