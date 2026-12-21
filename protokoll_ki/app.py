@@ -223,6 +223,7 @@ class Fenster(QMainWindow):
         if QApplication.platformName() != "offscreen" and not self.ablage.z.eingaenge() and not self.cfg.get("einrichtung_spaeter"):
             QTimer.singleShot(700, self.erste_einrichtung)
         self._aufnahme_uhr = QTimer(self); self._aufnahme_uhr.timeout.connect(self.aufnahme_pruefen); self._aufnahme_uhr.start(1000)
+        self._dienst_uhr = QTimer(self); self._dienst_uhr.timeout.connect(self._beobachten_pruefen); self._dienst_uhr.start(30_000)
 
     def erste_einrichtung(self):
         from .einrichtung import ErsteEinrichtung, anwenden
@@ -312,11 +313,23 @@ class Fenster(QMainWindow):
 
     # ---------- Ablage ----------
     def _beobachten_wenn_noetig(self):
-        """Ist der Hintergrunddienst an, beobachtet ER die Eingänge; sonst das Fenster, solange es offen ist."""
-        if autostart.dienst_an():
+        """Läuft der Hintergrunddienst, beobachtet ER die Eingänge; sonst das Fenster, solange es offen ist. Maßgeblich ist, ob er
+        WIRKLICH läuft (dienst.lock), nicht nur die Einstellung — sonst beobachtete niemand. Laufen kurz beide, liest trotzdem jede Datei
+        nur einer (inarbeit.json in der Ablage)."""
+        dienst = autostart.dienst_an() and autostart.dienst_laeuft(ORDNER)
+        if dienst:
             self.beobachter.anhalten()
         else:
             self.beobachter.starten()
+        self._fenster_beobachtet = not dienst
+
+    def _beobachten_pruefen(self):
+        """Jede halbe Minute: Dienst abgestürzt bzw. wieder da → Beobachten übernehmen bzw. abgeben (nur beim Wechsel)."""
+        dienst = autostart.dienst_an() and autostart.dienst_laeuft(ORDNER)
+        if dienst == getattr(self, "_fenster_beobachtet", not dienst):
+            self._beobachten_wenn_noetig()
+            if not dienst:
+                self.ablage.melden("Hintergrunddienst läuft nicht – das Fenster beobachtet die Eingänge")
 
     def _menueleiste(self):
         """Symbol in der Menüleiste: nur, solange der Dienst aus ist (sonst zeigt der Dienst seines)."""

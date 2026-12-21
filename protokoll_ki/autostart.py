@@ -110,6 +110,28 @@ def dienst_an(heim: Path | None = None) -> bool:
     return dienst_plist_pfad(heim).is_file()
 
 
+def dienst_laeuft(ordner: Path) -> bool:
+    """Läuft der Hintergrunddienst WIRKLICH? Er hält „dienst.lock“ gesperrt (dienst.main_dienst). Die Einstellung allein (dienst_an =
+    die Datei für launchd liegt da) sagt das nicht — stürzte der Dienst ab oder zeigte die Datei auf eine alte App, beobachtete niemand
+    die Eingänge (Peter 20.12.: „seit der Ablagefläche laufen die Eingangsordner nicht mehr sauber“, nichts im Protokoll)."""
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    try:
+        f = open(Path(ordner) / "dienst.lock", "a+")
+    except OSError:
+        return False
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(f, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        f.close()
+
+
 def dienst_setzen(an: bool, heim: Path | None = None, app: Path | None = None, starten=None) -> None:
     """an = Datei schreiben und (auf dem Mac) gleich laden; aus = entladen und löschen. `starten(an, pfad)` ist austauschbar (Tests)."""
     datei = dienst_plist_pfad(heim)

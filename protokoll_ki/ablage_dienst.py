@@ -31,6 +31,15 @@ from .ablage_lesen import erkennen
 LEERLAUF_S = 10 * 60
 MAX_VERLAUF = 1000
 RUHE_S = 2.0               # Datei gilt als fertig kopiert, wenn sich die Größe so lange nicht ändert
+INARBEIT_S = 15 * 60       # so lange gilt „wird gerade gelesen“ höchstens (danach: hängengeblieben, wieder frei)
+
+
+def _lebt(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _lesen(p: Path, leer):
@@ -60,10 +69,21 @@ class Zustand:
         self.o = Path(ordner)
         self.o.mkdir(parents=True, exist_ok=True)
         self._lokal = threading.RLock()
+        self._tiefe = threading.local()
 
     @contextlib.contextmanager
     def sperre(self):
+        """Prozessübergreifend (fcntl) und je Faden wiederverwendbar: ruft jemand unter der Sperre `melden` (das selbst sperrt), darf er
+        nicht auf sich selbst warten — flock sperrt auch denselben Prozess über eine zweite Datei-Öffnung."""
+        if getattr(self._tiefe, "n", 0):
+            self._tiefe.n += 1
+            try:
+                yield
+            finally:
+                self._tiefe.n -= 1
+            return
         with self._lokal:
+            self._tiefe.n = 1
             f = open(self.o / ".sperre", "a+")
             try:
                 try:
@@ -73,6 +93,7 @@ class Zustand:
                     pass
                 yield
             finally:
+                self._tiefe.n = 0
                 try:
                     import fcntl
                     fcntl.flock(f, fcntl.LOCK_UN)
@@ -196,6 +217,7 @@ class Ablage:
         self.ocr_kaesten = ocr_kaesten        # (Bild) → Textzeilen mit Kasten; gesetzt = abgelegte Bilder/PDFs bekommen eine Textebene
         self.cloud_holen = None               # (Pfad) → bool; die App setzt macos.cloud_laden ein — ohne: Platzhalter liegen lassen
         self._angefordert: dict[str, float] = {}
+        self._cloud_gemeldet: set[str] = set()
         self.zuletzt_modell = 0.0
         self._warte_nacht: list[tuple[dict, Path]] = []
         self._durchsehen_laeuft = False
@@ -205,10 +227,13 @@ class Ablage:
         """Meldung an die Oberfläche UND ins Protokoll der Ablage (Datei protokoll.json, die jüngsten 300) — Dienst und Fenster
         schreiben dorthin, die Ablage-Seite zeigt es im Reiter „Protokoll“."""
         try:
-            liste = self.z.get("protokoll", [])
-            liste.insert(0, {"zeit": self.uhr().strftime("%d.%m. %H:%M:%S"), "text": str(text)[:300],
-                             "wer": "Hintergrund" if os.environ.get("PROTOKOLL_KI_DIENST") else "Fenster"})
-            self.z.set("protokoll", liste[:300])
+            # unter der Sperre (Peter 20./21.12.: Einträge fehlten) — Fenster und Hintergrunddienst lasen sonst beide, setzten ihre Zeile
+            # davor und schrieben: die Zeile des anderen war weg (gemessen: 62 von 120 bei zweien gleichzeitig)
+            with self.z.sperre():
+                liste = self.z.get("protokoll", [])
+                liste.insert(0, {"zeit": self.uhr().strftime("%d.%m. %H:%M:%S"), "text": str(text)[:300],
+                                 "wer": "Hintergrund" if os.environ.get("PROTOKOLL_KI_DIENST") else "Fenster"})
+                self.z.set("protokoll", liste[:300])
         except Exception:  # noqa: BLE001 — ein Protokollfehler darf das Ablegen nie aufhalten
             pass
         try:
@@ -260,17 +285,21 @@ class Ablage:
     def cloud_anstossen(self, p: Path) -> bool:
         """Platzhalter einer nur in der Cloud liegenden Datei → Laden anstoßen (höchstens alle 10 Minuten je Datei)."""
         echt = cloud_platzhalter(p)
-        if echt is None or self.cloud_holen is None or self.pausiert():
+        if echt is None or self.pausiert():
             return False
         if time.time() - self._angefordert.get(str(echt), 0) < 600:
             return False
         self._angefordert[str(echt)] = time.time()
         try:
-            ok = bool(self.cloud_holen(echt))
+            ok = bool(self.cloud_holen(echt)) if self.cloud_holen else False
         except Exception:  # noqa: BLE001
             ok = False
         if ok:
             self.melden(f"Aus der Cloud geholt: {echt.name} – wird gelesen, sobald es da ist.")
+        elif str(echt) not in self._cloud_gemeldet:
+            # Punkt 8 (Peter 20.12., KI_Scan): ging das Laden nicht, wartete die Datei still — einmal ins Protokoll
+            self._cloud_gemeldet.add(str(echt))
+            self.melden(f"{echt.name} liegt nur in der Cloud und ließ sich nicht laden – im Finder „Jetzt laden“ wählen; die App liest es dann.")
         return ok
 
     def ist_kandidat(self, p: Path) -> bool:
@@ -284,13 +313,37 @@ class Ablage:
         pfad = Path(pfad)
         if not pfad.is_file() or not self.ist_kandidat(pfad) or self.pausiert():
             return None
+        if not self._beanspruchen(pfad):
+            return None
         self.z.set("arbeitet", {"datei": pfad.name, "eingang": eingang.get("name", ""), "seit": time.time()})
         self._stand_still()
         try:
             return self._verarbeiten(eingang, pfad, art_vorgabe, absender_vorgabe)
         finally:
+            self._freigeben(pfad)
             self.z.set("arbeitet", {"datei": "", "eingang": eingang.get("name", ""), "seit": time.time()} if self._durchsehen_laeuft else {})
             self._stand_still()
+
+    def _beanspruchen(self, pfad: Path) -> bool:
+        """Eine Datei liest immer nur EINER (Peter 20.12.: „seit der Ablagefläche läuft es nicht sauber“): beim Start laufen Beobachter
+        (Ereignis „neue Datei“) und Nachholen gleichzeitig, dazu evtl. Fenster und Hintergrunddienst — vorher lasen zwei dieselbe Datei;
+        die zweite fand sie weg (verschieben) oder legte einen „Doppelt“-Vorschlag an (Kopie). Gilt prozessübergreifend (inarbeit.json);
+        der Eintrag eines beendeten Prozesses oder nach 15 Minuten verfällt."""
+        with self.z.sperre():
+            jetzt = time.time()
+            ia = {k: v for k, v in self.z.get("inarbeit", {}).items() if jetzt - float(v.get("seit") or 0) < INARBEIT_S and _lebt(v.get("pid"))}
+            if str(pfad) in ia:
+                return False
+            ia[str(pfad)] = {"pid": os.getpid(), "seit": jetzt}
+            self.z.set("inarbeit", ia)
+            return True
+
+    def _freigeben(self, pfad: Path) -> None:
+        try:
+            with self.z.sperre():
+                ia = self.z.get("inarbeit", {}); ia.pop(str(pfad), None); self.z.set("inarbeit", ia)
+        except Exception:  # noqa: BLE001
+            pass
 
     def _stand_still(self) -> None:
         try:
@@ -366,6 +419,8 @@ class Ablage:
                 self.stand_schreiben()
                 return h
             vs.update(id=secrets.token_hex(6), ein=eingang["name"], ein_id=eingang["id"], ankunft=self.uhr().isoformat(timespec="seconds"))
+            if eingang.get("app"):
+                vs["app_datei"] = True          # Teil einer Mail / Hineingezogenes: liegt in einem Ordner der App → beim Ablegen verschieben
             vl = self.z.vorschlaege(); vl.insert(0, vs); self.z.set("vorschlaege", vl)
             self.stand_schreiben()
         warum = "Testbetrieb (Automatisch aus)" if not eingang.get("auto") else ("ohne Zielordner" if not vs.get("ziel") else "unsicher")
@@ -440,7 +495,7 @@ class Ablage:
             except OSError:
                 pass
         self.melden(f"Mail {pfad.name}: PDF der Mail + {len(teile) - 1} Anhang/Anhänge – werden abgelegt")
-        teil_eingang = {**eingang, "kopie": False}           # die Teile gehören der App → immer verschieben
+        teil_eingang = {**eingang, "kopie": False, "app": True}   # die Teile gehören der App → immer verschieben
         # Erst die Anhänge, dann die Mail-PDF mit „Anhang → wohin“ (Peter 20.12.); jeder abgelegte Anhang bekommt einen
         # Finder-Kommentar, aus welcher Mail er stammt und wo die Mail liegt.
         ergebnisse = []; wohin = {}
@@ -492,8 +547,11 @@ class Ablage:
                 self.z.set("vorschlaege", [x for x in vl if x["id"] != vid]); self.stand_schreiben()
                 raise FehltFehler(Path(vs["datei"]).name)
             ein = next((x for x in self.z.eingaenge() if x["id"] == vs.get("ein_id")), {"kopie": True})
+            # Teile einer Mail und Hineingezogenes liegen in Ordnern der App (mailteile, mailimport): nie als Kopie dort liegen lassen —
+            # vorher galt „Kopie“ des ersten Eingangs, und die Datei blieb für immer im Zwischenordner
+            kopie = False if vs.get("app_datei") else ein.get("kopie", True)
             e = self.z.einstellung()
-            h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), ein.get("kopie", True), self.z.o / "originale",
+            h = ab.ausfuehren(vs, Path(vs["datei"]), pfad_aufloesen(e["ziel_basis"]), kopie, self.z.o / "originale",
                               vs.get("ein", ""), wer or self.wer, self.uhr(), kaesten=self.ocr_kaesten)
             h["text"] = vs.get("text", "")
             self._verlauf_dazu(h)
@@ -581,8 +639,20 @@ class Ablage:
     def durchsehen(self, eingang: dict) -> int:
         """Eingang einmal durchgehen (Start, Aufwachen, Nachtfenster) → Zahl verarbeiteter Dateien."""
         d = pfad_aufloesen(eingang["pfad"])
+        schluessel = eingang.get("id") or eingang.get("name")
         if not d.is_dir():
+            # Ordner fehlt (iCloud abgemeldet, Netzlaufwerk weg, Ordner umbenannt) — einmal ins Protokoll statt still (Punkt 8)
+            with self.z.sperre():
+                st = self.z.get("eingang_stand", {}); alt = st.get(schluessel) or {}
+                neu = not alt.get("fehlt")
+                st[schluessel] = {**alt, "fehlt": True}; self.z.set("eingang_stand", st)
+            if neu:
+                self.melden(f"{eingang.get('name')}: Ordner nicht erreichbar ({d}) – es wird nichts gelesen, bis er wieder da ist.")
             return 0
+        if (self.z.get("eingang_stand", {}).get(schluessel) or {}).get("fehlt"):
+            with self.z.sperre():
+                st = self.z.get("eingang_stand", {}); st[schluessel] = {**(st.get(schluessel) or {}), "fehlt": False}; self.z.set("eingang_stand", st)
+            self.melden(f"{eingang.get('name')}: Ordner wieder erreichbar")
         if not ab.jetzt_lesen(eingang, self.uhr()):
             return 0
         n = 0
@@ -595,8 +665,9 @@ class Ablage:
                 if p.is_file() and self.ist_kandidat(p):
                     if self.verarbeiten(eingang, p):
                         n += 1
-            st = self.z.get("eingang_stand", {}); st[eingang.get("id") or eingang.get("name")] = {"zeit": self.uhr().isoformat(timespec="seconds"), "neu": n}
-            self.z.set("eingang_stand", st)
+            with self.z.sperre():
+                st = self.z.get("eingang_stand", {}); st[schluessel] = {"zeit": self.uhr().isoformat(timespec="seconds"), "neu": n}
+                self.z.set("eingang_stand", st)
         finally:
             self._durchsehen_laeuft = False
             self.z.set("arbeitet", {}); self._stand_still()

@@ -1,6 +1,7 @@
 """Seite „Ablage“ (wie Hazel, Klick-Dummy „Protokoll KI“): Eingangsordner mit Schalter „Automatisch ablegen“ (aus = Testbetrieb),
 Kopie/Verschieben, sofort/nur nachts; darunter Vorschläge · Verlauf (mit Rückgängig) · Regeln (gehen vor KI) mit Dateinamen-Muster
 und Arten."""
+import secrets
 import time
 from pathlib import Path
 
@@ -478,7 +479,7 @@ class AblageSeite(QWidget):
         """Wohin hereingezogene/markierte Mails zählen: der erste Eingang (für den Namen im Verlauf); die Teile verschiebt die App immer."""
         ein = self.a.z.eingaenge()
         e = dict(ein[0]) if ein else {"id": "mail", "name": "Mail", "auto": True}
-        return {**e, "kopie": False}
+        return {**e, "kopie": False, "app": True}
 
     def _im_hintergrund(self, dateien: list[Path], ordner: Path | None = None):
         """Hineingezogenes nacheinander ablegen — EINE Warteschlange, auch wenn mehrere Mails einzeln ankommen (Frage des Chefs 20.12.:
@@ -513,7 +514,7 @@ class AblageSeite(QWidget):
         derselbe Weg wie beim Ziehen in den Finder). Alles landet im Zwischenordner und wird wie jedes Dokument abgelegt. → Anzahl."""
         import shutil as _sh
         import sys
-        ordner = self.a.z.o / "mailimport" / time.strftime("%Y%m%d-%H%M%S"); ordner.mkdir(parents=True, exist_ok=True)
+        ordner = self.a.z.o / "mailimport" / (time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)); ordner.mkdir(parents=True, exist_ok=True)
         dateien = []
         for u in (mime.urls() if mime.hasUrls() else []):
             if u.isLocalFile():
