@@ -50,6 +50,14 @@ jobs:
           P="dist/Protokoll KI.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
           plutil -insert NSAppleEventsUsageDescription -string "Protokoll KI öffnet fertige Mails mit Anhang in Apple Mail bzw. Outlook – gesendet wird nur, wenn Sie dort auf Senden drücken." "$P"
+          # Ordner-Zugriff: ohne diese Texte fragt macOS bei Dokumente/Downloads/Schreibtisch/Netzlaufwerk nicht nach, sondern verweigert
+          # (Peter 21.12.: Freigeben schrieb keine Datei, „Duplikat löschen“ ohne Erlaubnis). Deutsch als Sprache der App → Systemtexte deutsch.
+          for K in NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSDesktopFolderUsageDescription NSNetworkVolumesUsageDescription NSRemovableVolumesUsageDescription; do
+            plutil -insert $K -string "Protokoll KI speichert Protokolle (PDF und Word) im gewählten Speicherort und legt Dateien aus Ihren Eingangsordnern ab bzw. in den Papierkorb." "$P"
+          done
+          plutil -replace CFBundleDevelopmentRegion -string "de" "$P" || plutil -insert CFBundleDevelopmentRegion -string "de" "$P"
+          plutil -insert CFBundleLocalizations -json '["de"]' "$P" || plutil -replace CFBundleLocalizations -json '["de"]' "$P"
+          plutil -p "$P" | grep -q NSDocumentsFolderUsageDescription
           plutil -replace LSMinimumSystemVersion -string "13.0" "$P" || plutil -insert LSMinimumSystemVersion -string "13.0" "$P"
           find "dist/Protokoll KI.app" -name "opencv-4.9.0.js" | grep -q .
           # Lizenzen müssen in der App liegen (LGPL: PySide6/Qt, num2words)

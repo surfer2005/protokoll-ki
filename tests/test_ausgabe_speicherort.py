@@ -36,3 +36,27 @@ def test_freigabe_pruefung_im_fenster(tmp_path, monkeypatch):
         assert (tmp_path / "heim" / "Documents" / "Protokolle" / "2026-12-21_Besprechungsprotokoll.pdf").is_file()
     finally:
         f.beenden()
+
+
+def test_papierkorb_ohne_erlaubnis_deutsch(monkeypatch):
+    """„Duplikat löschen“ ohne Erlaubnis: deutsche Meldung mit Weg zur Einstellung statt des englischen Systemtexts."""
+    import sys
+    import types
+    from protokoll_ki import macos
+
+    class Fehler:
+        def code(self):
+            return 513
+
+        def localizedDescription(self):
+            return "couldn't be moved to the trash because you don't have permission to access it."
+
+    class FM:
+        def trashItemAtURL_resultingItemURL_error_(self, *a):
+            return False, None, Fehler()
+    foundation = types.SimpleNamespace(NSFileManager=types.SimpleNamespace(defaultManager=lambda: FM()),
+                                       NSURL=types.SimpleNamespace(fileURLWithPath_=lambda p: p))
+    monkeypatch.setitem(sys.modules, "Foundation", foundation)
+    monkeypatch.setattr(macos, "IST_MAC", True)
+    with pytest.raises(PermissionError, match="Datenschutz & Sicherheit"):
+        macos.in_papierkorb(__import__("pathlib").Path("/x/Rechnung.pdf"))

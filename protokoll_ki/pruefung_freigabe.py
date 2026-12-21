@@ -73,5 +73,16 @@ def pruefen(app, f, ordner: Path) -> bool:
     if not gesendet or len(gesendet[0]) != 2:
         print("Freigabe-Prüfung: FEHLER Mail ohne beide Anhänge:", gesendet, meldungen); return False
     foto("4-mail-geoeffnet")
+    # Papierkorb (Ablage → „Duplikat löschen“) im Ordner Dokumente — derselbe Aufruf wie in der App
+    if macos.IST_MAC:
+        probe = Path.home() / "Documents" / "Protokoll-KI-Pruefung" / "Duplikat-Probe.pdf"
+        probe.parent.mkdir(parents=True, exist_ok=True); probe.write_bytes(b"%PDF-1.4 Probe")
+        try:
+            weg = macos.in_papierkorb(probe)
+        except OSError as ex:
+            print("Freigabe-Prüfung: FEHLER Papierkorb:", ex); return False
+        if probe.exists():
+            print("Freigabe-Prüfung: FEHLER Papierkorb: Datei liegt noch im Ordner"); return False
+        print("Papierkorb: ok →", weg)
     print("Freigabe-Prüfung: ok", ", ".join(Path(x).name for x in d.values()))
     return True

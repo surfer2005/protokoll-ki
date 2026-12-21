@@ -285,7 +285,14 @@ def in_papierkorb(pfad: Path) -> Path | None:
     from Foundation import NSFileManager, NSURL
     ok, ziel, err = NSFileManager.defaultManager().trashItemAtURL_resultingItemURL_error_(NSURL.fileURLWithPath_(str(pfad)), None, None)
     if not ok:
-        raise OSError(str(err.localizedDescription()) if err else "Papierkorb nicht möglich")
+        # Keine Erlaubnis (NSFileReadNoPermissionError 257 / NSFileWriteNoPermissionError 513 bzw. EPERM/EACCES): deutsch und mit dem
+        # Weg zur Einstellung statt des englischen Systemtexts (Peter 21.12.: „…couldn't be moved to the trash because you don't have permission“)
+        code = int(err.code()) if err else 0
+        text = str(err.localizedDescription()) if err else "Papierkorb nicht möglich"
+        if code in (257, 513, 1, 13):
+            from .ausgabe import ERLAUBNIS
+            raise PermissionError(f"„{Path(pfad).name}“ ließ sich nicht in den Papierkorb legen. {ERLAUBNIS} (Technisch: {text})")
+        raise OSError(f"„{Path(pfad).name}“ ließ sich nicht in den Papierkorb legen: {text}")
     return Path(str(ziel.path())) if ziel else None
 
 
