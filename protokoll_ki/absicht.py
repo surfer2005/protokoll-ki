@@ -4,6 +4,7 @@
 - „schick das Protokoll (per WhatsApp)“, „versende …“ → versenden (Weg mail|whatsapp)
 - „Was ist heute reingekommen?“, „Eingang“, „abgelegt“ → eingang
 - „Wo liegt …?“, „finde …“, „such …“ → suchen (Suchbegriff)
+- „Brief schreiben“, „schreib einen Brief an …“ → brief (Brief auf Briefpapier als PDF, Peter 21.12.)
 - „Mail-Notiz erstellen“, „schreib eine Mail …“ → mailnotiz (kurze Mail aus dem Gespräch, Peter 17.12.)
 - alles andere → chat (das Modell antwortet ganz normal); ebenso jede Nachricht mit mehr als 12 Wörtern
 """
@@ -11,6 +12,8 @@ import re
 
 MAILNOTIZ = re.compile(r"mail[- ]?notiz|(e-?)?mail\s+(schreiben|erstellen|entwerfen|verfassen|aufsetzen|machen)|"
                        r"(schreib|erstell|entwirf|verfass|mach)\w*\s+(mir\s+)?(eine|ne|'ne)?\s*(kurze\s+)?(e-?)?mail", re.I)
+BRIEF = re.compile(r"\bbrief\b.*\b(schreiben|erstellen|entwerfen|verfassen|aufsetzen)\b|"
+                   r"(schreib|erstell|entwirf|verfass|setz)\w*\s+(mir\s+)?(einen|nen|'nen)?\s*brief\b", re.I)
 PROTOKOLL = re.compile(r"protokoll|notiz|niederschrift|minutes", re.I)
 VERSENDEN = re.compile(r"schick|versend|verschick|send", re.I)
 EINGANG = re.compile(r"reingekommen|hereingekommen|eingang|abgelegt|eingegangen", re.I)
@@ -30,10 +33,14 @@ def erkennen(text: str) -> dict:
     n = len(t.split())
     if n > MAX_WOERTER:
         return {"art": "chat"}
+    if BRIEF.search(t) and n <= MAX_WOERTER and not t.endswith("?"):
+        return {"art": "brief"}            # „Schreib einen Brief an Herrn Nause wegen des Angebots“ (auch mit Empfänger)
     if (MAILNOTIZ.search(t) or PROTOKOLL.search(t)) and not VERSENDEN.search(t) and (n > MAX_BEFEHL or t.endswith("?")):
         return {"art": "chat"}             # „Ich möchte ein Protokoll an die Geschäftsleitung …“, „Was ist ein Protokoll?“ → Chat
     if VERSENDEN.search(t) and (n > MAX_VERSAND or t.endswith("?")):
         return {"art": "chat"}
+    if BRIEF.search(t):
+        return {"art": "brief"}
     if MAILNOTIZ.search(t):
         return {"art": "mailnotiz"}
     if VERSENDEN.search(t) and (PROTOKOLL.search(t) or re.search(r"\b(es|das|ihn|sie)\b", t, re.I)):

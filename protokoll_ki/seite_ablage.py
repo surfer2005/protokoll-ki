@@ -86,7 +86,8 @@ class AblageSeite(QWidget):
         vs_rollen = QScrollArea(); vs_rollen.setWidgetResizable(True); vs_rollen.setWidget(self.vs); vs_rollen.setFrameShape(QFrame.NoFrame)
         self.reiter.addTab(vs_rollen, "Zu prüfen")
         self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Datei", "Abgelegt als", "Wie", ""])
-        self.verlauf.setWordWrap(False); self.verlauf.cellDoubleClicked.connect(self._verlauf_detail)
+        self.verlauf.setWordWrap(False); self.verlauf.setTextElideMode(Qt.ElideMiddle)   # Anfang und Ende des Namens bleiben lesbar
+        self.verlauf.cellDoubleClicked.connect(self._verlauf_detail)
         self.verlauf.verticalHeader().hide(); self.verlauf.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verlauf.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         vw = QWidget(); vl = QVBoxLayout(vw); vl.addWidget(self.verlauf)
@@ -313,7 +314,7 @@ class AblageSeite(QWidget):
                 k.append(("Rückgängig", lambda h=h: self._zurueck(h), "Datei mit altem Namen zurück in den Eingang"))
                 self.verlauf.setCellWidget(i, 4, zeilen_knoepfe(*k))
         self.verlauf.resizeColumnToContents(0); self.verlauf.resizeColumnToContents(1); self.verlauf.resizeColumnToContents(3)
-        self.verlauf.setColumnWidth(1, min(self.verlauf.columnWidth(1), 320)); self.verlauf.setColumnWidth(3, min(self.verlauf.columnWidth(3), 220))
+        self.verlauf.setColumnWidth(1, min(self.verlauf.columnWidth(1), 230)); self.verlauf.setColumnWidth(3, min(self.verlauf.columnWidth(3), 180))
         tabelle_spalte_passend(self.verlauf, 4)
         self.verlauf.resizeRowsToContents()
 

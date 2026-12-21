@@ -14,7 +14,8 @@ ORTE = {"lokal": ("Auf diesem Mac", "~/Documents/Protokolle"),
         "icloud": ("iCloud Drive", "~/Library/Mobile Documents/com~apple~CloudDocs/Protokolle"),
         "onedrive": ("OneDrive / SharePoint", "~/Library/CloudStorage/OneDrive-Firma/Protokolle")}
 FARBEN = ["#1F3A5F", "#003669", "#0B6E4F", "#8A1C1C", "#4B4B4B"]
-VORGABE_BRIEF = {"firma": "", "fuss": "", "farbe": FARBEN[0], "logo": "", "logo_text": ""}
+VORGABE_BRIEF = {"firma": "", "fuss": "", "farbe": FARBEN[0], "logo": "", "logo_text": "",
+                 "absender": "", "infos": "", "infos_seite": "rechts"}     # Brief (brief.py): Absenderzeile, Informationen
 
 
 class SpeicherFehler(Exception):

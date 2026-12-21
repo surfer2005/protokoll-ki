@@ -35,7 +35,7 @@ from . import modelle
 LEER = ("## Hallo!\n\nFrag mich etwas – oder nimm eine Besprechung auf und sag einfach „Protokoll erstellen“.\n\n"
         "*Das Modell startet beim ersten Senden von selbst (das erste Mal dauert etwas).*")
 MARKIERUNG = "Alles läuft auf diesem Mac. Der Ton wird gelöscht, sobald die Abschrift fertig ist."
-VORSCHLAEGE = ["Protokoll erstellen", "Mail-Notiz erstellen", "Kurz zusammenfassen", "Welche Aufgaben wurden vergeben?", "Was ist heute reingekommen?"]
+VORSCHLAEGE = ["Protokoll erstellen", "Mail-Notiz erstellen", "Brief schreiben", "Kurz zusammenfassen", "Welche Aufgaben wurden vergeben?", "Was ist heute reingekommen?"]
 TITEL_FRAGE = ("Gib diesem Gespräch einen kurzen deutschen Titel aus höchstens sechs Wörtern. Antworte nur mit dem Titel, ohne "
                "Anführungszeichen.\n\nFrage: {frage}\n\nAntwort: {antwort}")
 
@@ -119,6 +119,16 @@ def verlauf_html(nachrichten: list, laufend: str | None = None, spricht: int | N
                          f'<span style="color:{farbe("leise")}">Vorlage „{html.escape(e.get("vorlage", ""))}“ · mit deinem Briefpapier</span><br>'
                          f'<a href="entwurf:{html.escape(e.get("id", ""))}" style="color:{farbe("primaer")};font-weight:700;text-decoration:none">'
                          f'Entwurf öffnen und prüfen →</a></td></tr></table>')
+            continue
+        if m["role"] == "assistant" and m.get("brief"):          # Brief auf Briefpapier (Peter 21.12.)
+            br = m["brief"]
+            teile.append(f'<p>{html.escape(m["content"])}</p>')
+            an = "<br>".join(html.escape(z) for z in br.get("anschrift") or [])
+            text = html.escape(br.get("text", "")).replace("\n", "<br>")
+            teile.append(f'<table cellpadding="10" cellspacing="0" style="background-color:{farbe("flaeche2")};margin-bottom:10px"><tr><td>'
+                         f'<b>Brief</b><br><br>{an}<br><br><b>{html.escape(br.get("betreff", "") or "")}</b><br><br>{text}<br><br>'
+                         f'<a href="briefpdf:{i}" style="color:{farbe("primaer")};font-weight:700;text-decoration:none">Ansehen, ändern, als PDF →</a>'
+                         '</td></tr></table>')
             continue
         if m["role"] == "assistant" and m.get("mail"):
             ml = m["mail"]
@@ -491,6 +501,15 @@ class ChatFenster(QWidget):
             else:
                 self._sagen(fehler.replace("Ändern ging nicht: ", "Das konnte ich nicht ändern: "))
             return
+        if text.startswith("\x00brief:") or fehler.startswith("Brief ging nicht"):
+            self.laeuft = False; self.hinweis.setText(fehler)
+            if text:
+                from .brief import zerlegen as brief_zerlegen
+                self._sagen("Hier ist der Brief. Prüfe ihn – unter „Ansehen, ändern, als PDF“ kannst du alles ändern und ihn auf das "
+                            "Briefpapier setzen.", brief=brief_zerlegen(text.split(":", 1)[1]))
+            else:
+                self.verlauf_zeigen()
+            return
         if text.startswith("\x00mail:") or fehler.startswith("Mail-Notiz ging nicht"):
             self.laeuft = False; self.hinweis.setText(fehler)
             if text:
@@ -576,6 +595,8 @@ class ChatFenster(QWidget):
             self.protokoll_erstellen(url.path()); return
         if url.scheme() == "entwurf":
             self.entwurf_oeffnen.emit(url.path()); return
+        if url.scheme() == "briefpdf":
+            self.brief_oeffnen(url.path()); return
         if url.scheme() in ("mailsenden", "wasenden"):
             self.mailnotiz_senden(url.path(), "mail" if url.scheme() == "mailsenden" else "whatsapp"); return
         if url.scheme() != "vorlesen":
@@ -782,6 +803,8 @@ class ChatFenster(QWidget):
         self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
         if a["art"] == "mailnotiz":
             self.mailnotiz_erstellen(text); return True
+        if a["art"] == "brief":
+            self.brief_erstellen(text); return True
         if a["art"] == "protokoll":
             if self.werkbank is None:
                 self._sagen("Protokolle sind hier nicht verfügbar."); return True
@@ -844,6 +867,42 @@ class ChatFenster(QWidget):
             except Exception as ex:  # noqa: BLE001
                 self.bote.fertig.emit("", f"Mail-Notiz ging nicht: {ex}")
         threading.Thread(target=los, daemon=True).start()
+
+    def brief_erstellen(self, bitte: str):
+        """Brief auf Briefpapier (Frage des Chefs, Peter 21.12.): die KI schreibt Anschrift, Betreff und Text aus Gespräch bzw. Abschrift."""
+        from . import brief, mailnotiz
+        engine = self.engine_holen()
+        if not engine or (not engine.bereit() and not modelle.auf_dem_mac(f"llm:{engine.modell_key}")):
+            self._sagen("Dafür brauche ich das Modell – es liegt noch nicht auf diesem Mac (Einstellungen → Allgemein → Modelle)."); return
+        q = mailnotiz.quelle(self.nachrichten, bitte)
+        if not q and len(bitte) < 40:
+            self._sagen("An wen geht der Brief und worum geht es? Schreib ein paar Stichworte (Empfänger mit Anschrift, Anliegen) – "
+                        "dann sag „Brief schreiben“."); return
+        nachr = brief.auftrag(q, bitte)
+        self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac schreibt den Brief …"); self.verlauf_zeigen("")
+
+        def los():
+            try:
+                if not engine.bereit():
+                    self.bote.hinweis.emit(f"{engine.modell_name} wird gestartet …")
+                    engine.starten(fortschritt=lambda t, _p: self.bote.hinweis.emit(t))
+                    self.bote.hinweis.emit("Die KI auf diesem Mac schreibt den Brief …")
+                antwort, _ein, _aus = engine.chat(nachr, 1200, 0.3, lambda t: (self.bote.text.emit(t), True)[1])
+                self.bote.fertig.emit("\x00brief:" + antwort, "")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.fertig.emit("", f"Brief ging nicht: {ex}")
+        threading.Thread(target=los, daemon=True).start()
+
+    def brief_oeffnen(self, nr: str):
+        try:
+            i = int(nr); b = self.nachrichten[i]["brief"]
+        except (ValueError, IndexError, KeyError):
+            return
+        from .brief_dialog import BriefDialog
+        d = BriefDialog(self, b, self.cfg)
+        d.exec()
+        if d.geaendert:
+            self.nachrichten[i]["brief"] = d.brief; self.ablegen(); self.verlauf_zeigen(unten=False)
 
     def mailnotiz_senden(self, nr: str, weg: str):
         try:

@@ -68,6 +68,9 @@ SO_GEHTS = [
     ("Zu prüfen", "Ablage → „Zu prüfen“: Ziel ansehen, „Ablegen“ oder „Ziel ändern“. Eine Mitteilung meldet neue Dokumente."),
     ("Protokoll erstellen", "Im Chat erzählen oder aufnehmen (● Aufnehmen) – oder eine Tonaufnahme (z. B. vom iPhone) auf die Fläche unten "
                             "in der Seitenleiste ziehen. Dann „Protokoll erstellen“. Fertige Protokolle stehen unter „Protokolle“ zum Prüfen und Freigeben."),
+    ("Brief schreiben", "Im Chat „Brief schreiben“ oder „Schreib einen Brief an … wegen …“ — die KI schreibt Anschrift, Betreff und Text. "
+                        "„Ansehen, ändern, als PDF“ setzt ihn auf das Briefpapier (Logo, Absenderzeile, Informationen, Fußzeile: Einstellungen → "
+                        "Protokolle → Briefpapier). Gespeichert im Ordner „Briefe“ beim Speicherort der Protokolle."),
     ("Fristen", "Zahlungsziele und Fristen liest die App mit. Ablage → „Fristen“, eine Woche vorher kommt eine Mitteilung; „In Kalender“ "
                 "legt einen Termin an."),
     ("Besprechung am Handy aufnehmen", "Im Browser (Chat im Heimnetz, mit HTTPS) → Protokolle → „Besprechung aufnehmen“: Zustimmung "
