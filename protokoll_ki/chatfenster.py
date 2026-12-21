@@ -299,15 +299,23 @@ class ChatFenster(QWidget):
         # Lautsprecher für „Vorlesen“ unter den Antworten (Bild im Verlauf, in der Farbe des Modus)
         self._lautsprecher = symbol("lautsprecher", "primaer", 15).pixmap(30, 30).toImage()
 
-    def verlauf_zeigen(self, laufend: str | None = None, unten: bool = True):
+    def verlauf_zeigen(self, laufend: str | None = None, unten: bool | None = True):
         """Verlauf (Sprechblasen, „Vorlesen“ unter jeder Antwort) bzw. der Leertext."""
         sb = self.anzeige.verticalScrollBar(); stand = sb.value()
-        if not self.nachrichten and laufend is None:
-            self.anzeige.setMarkdown(LEER)
-        else:
-            self.anzeige.document().addResource(QTextDocument.ImageResource, QUrl("symbol:lautsprecher"), self._lautsprecher)
-            self.anzeige.setHtml(verlauf_html(self.nachrichten, laufend, self.spricht, self._html_cache, vorlesen=self.vorlesen_an()))
-        sb.setValue(sb.maximum() if unten else stand)
+        if unten is None:                 # beim Schreiben: unten bleiben nur, wenn man unten war
+            unten = stand >= sb.maximum() - 40
+        if laufend is None and getattr(self, "_laufend_uhr", None):
+            self._laufend_uhr.stop(); self._laufend_text = None
+        self.anzeige.setUpdatesEnabled(False)   # erst fertig aufbauen, dann einmal zeigen (kein Flackern)
+        try:
+            if not self.nachrichten and laufend is None:
+                self.anzeige.setMarkdown(LEER)
+            else:
+                self.anzeige.document().addResource(QTextDocument.ImageResource, QUrl("symbol:lautsprecher"), self._lautsprecher)
+                self.anzeige.setHtml(verlauf_html(self.nachrichten, laufend, self.spricht, self._html_cache, vorlesen=self.vorlesen_an()))
+            sb.setValue(sb.maximum() if unten else stand)
+        finally:
+            self.anzeige.setUpdatesEnabled(True)
 
     def hoehe_anpassen(self):
         zeilen = max(1, min(6, int(self.eingabe.document().size().height())))
@@ -457,7 +465,17 @@ class ChatFenster(QWidget):
             self.bote.fertig.emit("", str(e))
 
     def zeigen_laufend(self, t: str):
-        self.verlauf_zeigen(t)
+        # Nicht bei jedem Wort neu zeichnen (flackerte, Peter 20.12.): höchstens alle 0,25 s den neuesten Stand
+        self._laufend_text = t
+        if not hasattr(self, "_laufend_uhr"):
+            self._laufend_uhr = QTimer(self); self._laufend_uhr.setSingleShot(True)
+            self._laufend_uhr.timeout.connect(self._laufend_zeichnen)
+        if not self._laufend_uhr.isActive():
+            self._laufend_uhr.start(250)
+
+    def _laufend_zeichnen(self):
+        if self.laeuft and self._laufend_text is not None:
+            self.verlauf_zeigen(self._laufend_text, unten=None)
 
     def tokens_merken(self, ein: int, aus: int, sek: float):
         self._tokens = (ein, aus, sek)

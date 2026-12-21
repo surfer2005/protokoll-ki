@@ -1,4 +1,4 @@
-"""Einstellungen mit den Reitern Protokolle · Chat & Stimme · Browser-Zugang · Allgemein (Klick-Dummy „Protokoll KI“)."""
+"""Einstellungen mit den Reitern Allgemein · Protokolle · Chat & Stimme · Browser-Zugang (· Ablage aus app.py) (Klick-Dummy „Protokoll KI“)."""
 import shutil
 import time
 from pathlib import Path
@@ -46,10 +46,12 @@ class EinstellungenSeite(QWidget):
         self.chat_neu = chat_einstellungen_neu
         v = QVBoxLayout(self)
         self.reiter = QTabWidget(); v.addWidget(self.reiter)
+        # „Allgemein“ zuerst (Peter 20.12.: seit die Aktualisierung geht, ist das der meistgebrauchte Reiter)
+        allgemein = rollen(self._allgemein())
         self.reiter.addTab(rollen(self._protokolle()), "Protokolle")
         self.reiter.addTab(rollen(self._chat()), "Chat && Stimme")
         self.reiter.addTab(rollen(self._browser()), "Browser-Zugang")
-        self.reiter.addTab(rollen(self._allgemein()), "Allgemein")
+        self.reiter.insertTab(0, allgemein, "Allgemein"); self.reiter.setCurrentIndex(0)
 
     def _setzen(self, **werte):
         self.cfg.update(werte); self.speichern(self.cfg)

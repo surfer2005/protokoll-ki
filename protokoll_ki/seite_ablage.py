@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame
                                QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .ui_gemeinsam import brechbar
+from .ui_gemeinsam import brechbar, tabelle_spalte_passend, zeilen_knoepfe
 from . import ablage as ab
 from .ablage_dienst import neuer_eingang, pfad_aufloesen
 from .aussehen import farbe, primaer, ton
@@ -41,6 +41,21 @@ def ergebnis_text(name: str, r) -> str:
         return f"⚠ {r.get('name') or name}: wartet unter „Zu prüfen“"
     return f"✓ {r.get('name') or name} → {r.get('ziel') or 'abgelegt'}"
 
+def verlauf_detail(h: dict) -> str:
+    """Alles zu einem Verlaufseintrag (Darüberfahren / Doppelklick)."""
+    e = h.get("erkennung") or {}
+    erk = " · ".join(str(e.get(k)) for k in ("art", "absender", "datum", "nummer", "betrag") if ab.bekannt(e.get(k)))
+    return "\n".join(x for x in (
+        f"Datei: {h.get('datei', '')}",
+        f"Gelesen aus: {h.get('ein') or 'Eingang'} – {h.get('quelle', '')}",
+        "Original: " + ("liegt noch im Eingang (Kopie abgelegt)" if h.get("kopie") else "verschoben"),
+        f"Abgelegt als: {h.get('ziel_pfad') or (h.get('ziel', '') + '/' + h.get('name', ''))}",
+        f"Erkannt: {erk}" if erk else "",
+        f"Wie: {h.get('wie', '')}" + (" · durchsuchbar (Texterkennung)" if h.get("durchsuchbar") else ""),
+        f"Wann: {str(h.get('zeit', '')).replace('T', ' ')}",
+        "Rückgängig gemacht" if h.get("zurueck") else "") if x)
+
+
 class AblageSeite(QWidget):
     eingaenge_geaendert = Signal()
     _versprochen = Signal(str, str)          # (Pfad, Fehler) — aus Mail/Outlook gezogene Mail, aus dem Faden von macOS
@@ -70,7 +85,8 @@ class AblageSeite(QWidget):
         self.vs = QWidget(); self.vs_lay = QVBoxLayout(self.vs)
         vs_rollen = QScrollArea(); vs_rollen.setWidgetResizable(True); vs_rollen.setWidget(self.vs); vs_rollen.setFrameShape(QFrame.NoFrame)
         self.reiter.addTab(vs_rollen, "Zu prüfen")
-        self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Gelesen aus", "Abgelegt als", "Wie", ""])
+        self.verlauf = QTableWidget(0, 5); self.verlauf.setHorizontalHeaderLabels(["Wann", "Datei", "Abgelegt als", "Wie", ""])
+        self.verlauf.setWordWrap(False); self.verlauf.cellDoubleClicked.connect(self._verlauf_detail)
         self.verlauf.verticalHeader().hide(); self.verlauf.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.verlauf.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         vw = QWidget(); vl = QVBoxLayout(vw); vl.addWidget(self.verlauf)
@@ -88,7 +104,7 @@ class AblageSeite(QWidget):
         pz.addWidget(pweg); pl.addLayout(pz)
         self.reiter.addTab(pw, "Protokoll")
         # Fristen (0.1.8): Zahlungsziel, Einspruchs-/Widerspruchsfrist … aus den Dokumenten; Erinnerung kommt als Mitteilung
-        self.fr = QTableWidget(0, 5); self.fr.setHorizontalHeaderLabels(["Frist", "Was", "Dokument", "", ""])
+        self.fr = QTableWidget(0, 4); self.fr.setHorizontalHeaderLabels(["Frist", "Was", "Dokument", ""])
         self.fr.verticalHeader().hide(); self.fr.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.fr.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         fw = QWidget(); fl = QVBoxLayout(fw); fl.setContentsMargins(0, 0, 0, 0); fl.addWidget(self.fr, 1)
@@ -194,7 +210,8 @@ class AblageSeite(QWidget):
         w = QWidget(); w.setLayout(z); self.vs_lay.addWidget(w)
         basis = pfad_aufloesen(self.a.z.einstellung()["ziel_basis"])
         from .ablage_lesen import unterordner
-        ziele = unterordner(basis)
+        from .ablage_dienst import standardordner
+        ziele = sorted(set(unterordner(basis)) | set(standardordner({**ab.ART_ORDNER, **(self.a.z.einstellung().get("art_ordner") or {})})))
         for x in vl:
             k, kv = karte()
             if int(x.get("sicher") or 0) < 60:
@@ -275,24 +292,35 @@ class AblageSeite(QWidget):
 
     # ---------- Verlauf ----------
     def _verlauf_zeigen(self):
+        """Kurz je Zeile (Name, Eingang, Ziel) — alles Weitere beim Darüberfahren und per Doppelklick (Peter 20.12.: lange Pfade,
+        abgeschnittene Knöpfe)."""
         v = self.a.z.verlauf()[:300]
+        self._verlauf_liste = v
         self.verlauf.setRowCount(len(v))
         for i, h in enumerate(v):
-            von = f"{h.get('ein') or 'Eingang'} · {Path(h.get('quelle', '')).parent}" if h.get("quelle") else (h.get("ein") or "")
-            art = "kopiert, Original liegt noch dort" if h.get("kopie") else "verschoben"
-            wie = h["wie"] + (" · durchsuchbar (Texterkennung)" if h.get("durchsuchbar") else "")
-            werte = [h["zeit"].replace("T", " ")[:16], f"{h['datei']}\n{von}\n{art}", f"{h['ziel']}/{h['name']}", wie]
+            lang = verlauf_detail(h)
+            werte = [h["zeit"].replace("T", " ")[:16], f"{h['datei']} · {h.get('ein') or 'Eingang'}", f"{h['ziel']}/{h['name']}",
+                     h["wie"]]
             for j, w in enumerate(werte):
-                self.verlauf.setItem(i, j, QTableWidgetItem(w))
+                it = QTableWidgetItem(w); it.setToolTip(lang); self.verlauf.setItem(i, j, it)
+            self.verlauf.removeCellWidget(i, 4)
             if h.get("zurueck"):
                 self.verlauf.setItem(i, 4, QTableWidgetItem("rückgängig gemacht"))
             else:
-                zelle = QWidget(); zl = QHBoxLayout(zelle); zl.setContentsMargins(2, 2, 2, 2); zl.setSpacing(4)
+                k = []
                 if h.get("ziel_pfad"):              # zur Kontrolle direkt zur abgelegten Datei (Peter 20.12.)
-                    f = QPushButton("Im Finder"); f.clicked.connect(lambda _=False, p=h["ziel_pfad"]: self._im_finder(p)); zl.addWidget(f)
-                b = QPushButton("Rückgängig"); b.clicked.connect(lambda _=False, h=h: self._zurueck(h)); zl.addWidget(b)
-                self.verlauf.setCellWidget(i, 4, zelle)
+                    k.append(("Im Finder", lambda p=h["ziel_pfad"]: self._im_finder(p), "Abgelegte Datei im Finder zeigen"))
+                k.append(("Rückgängig", lambda h=h: self._zurueck(h), "Datei mit altem Namen zurück in den Eingang"))
+                self.verlauf.setCellWidget(i, 4, zeilen_knoepfe(*k))
+        self.verlauf.resizeColumnToContents(0); self.verlauf.resizeColumnToContents(1); self.verlauf.resizeColumnToContents(3)
+        self.verlauf.setColumnWidth(1, min(self.verlauf.columnWidth(1), 320)); self.verlauf.setColumnWidth(3, min(self.verlauf.columnWidth(3), 220))
+        tabelle_spalte_passend(self.verlauf, 4)
         self.verlauf.resizeRowsToContents()
+
+    def _verlauf_detail(self, zeile: int, _spalte: int = 0) -> None:
+        v = getattr(self, "_verlauf_liste", [])
+        if 0 <= zeile < len(v):
+            QMessageBox.information(self, "Abgelegt", verlauf_detail(v[zeile]))
 
     def _zurueck(self, h):
         try:
@@ -325,7 +353,7 @@ class AblageSeite(QWidget):
         for i, r in enumerate(rl):
             self.regeln.setItem(i, 0, QTableWidgetItem(ab.regel_text(r))); self.regeln.setItem(i, 1, QTableWidgetItem(r["ziel"]))
             self.regeln.setItem(i, 2, QTableWidgetItem(r.get("quelle", "")))
-            b = QPushButton("Löschen"); b.clicked.connect(lambda _=False, r=r: self._regel_weg(r)); self.regeln.setCellWidget(i, 3, b)
+            self.regeln.setCellWidget(i, 3, zeilen_knoepfe(("Löschen", lambda r=r: self._regel_weg(r))))
         e = self.a.z.einstellung()
         self.muster.setText(e["muster"]); self.basis.setText(e["ziel_basis"])
 
@@ -352,6 +380,10 @@ class AblageSeite(QWidget):
 
     def _basis(self):
         self._einst(ziel_basis=self.basis.text().strip())
+        try:
+            self.a.standardordner_anlegen()           # neuer Ablageordner → gleich alle Oberordner anlegen
+        except Exception:  # noqa: BLE001
+            pass
 
     def _basis_waehlen(self):
         p = QFileDialog.getExistingDirectory(self, "Ablageordner", self.basis.text() or str(Path.home()))
@@ -384,12 +416,12 @@ class AblageSeite(QWidget):
         abgelegt = {h.get("name"): h.get("ziel_pfad") for h in self.a.z.verlauf()[:2000] if h.get("ziel_pfad") and not h.get("zurueck")}
         for i, p in enumerate(z):
             for j, k in enumerate(("zeit", "wer", "text")):
-                self.prot.setItem(i, j, QTableWidgetItem(str(p.get(k, ""))))
+                it = QTableWidgetItem(str(p.get(k, ""))); it.setToolTip(str(p.get("text", ""))); self.prot.setItem(i, j, it)
             self.prot.removeCellWidget(i, 3)
             pfad = protokoll_datei(str(p.get("text", "")), abgelegt)
             if pfad:                                 # „Abgelegt: Name → Ordner“ → direkt zur Datei (Peter 20.12.)
-                b = QPushButton("Im Finder"); b.clicked.connect(lambda _=False, x=pfad: self._im_finder(x)); self.prot.setCellWidget(i, 3, b)
-        self.prot.resizeColumnToContents(0); self.prot.resizeColumnToContents(1); self.prot.resizeColumnToContents(3)
+                self.prot.setCellWidget(i, 3, zeilen_knoepfe(("Im Finder", lambda x=pfad: self._im_finder(x), "Abgelegte Datei im Finder zeigen")))
+        self.prot.resizeColumnToContents(0); self.prot.resizeColumnToContents(1); tabelle_spalte_passend(self.prot, 3)
 
     def _im_finder(self, pfad: str) -> None:
         if not Path(pfad).exists():
@@ -429,8 +461,9 @@ class AblageSeite(QWidget):
             self.fr.setItem(i, 0, a)
             self.fr.setItem(i, 1, QTableWidgetItem(f"{x['art']}\n{x['absender']}"))
             self.fr.setItem(i, 2, QTableWidgetItem(f"{x['name']}\n{x['quelle']}"))
-            o = QPushButton("Öffnen"); o.clicked.connect(lambda _=False, p=x["pfad"]: self._ansehen(p)); self.fr.setCellWidget(i, 3, o)
-            k = QPushButton("In Kalender"); k.clicked.connect(lambda _=False, x=x: self._kalender(x)); self.fr.setCellWidget(i, 4, k)
+            self.fr.setCellWidget(i, 3, zeilen_knoepfe(("Öffnen", lambda p=x["pfad"]: self._ansehen(p)),
+                                                        ("In Kalender", lambda x=x: self._kalender(x), "Termin mit Erinnerung drei Tage vorher")))
+        self.fr.resizeColumnToContents(0); self.fr.resizeColumnToContents(1); tabelle_spalte_passend(self.fr, 3)
         self.fr.resizeRowsToContents()
 
     def _kalender(self, x):

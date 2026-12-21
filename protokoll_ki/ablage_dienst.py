@@ -157,6 +157,30 @@ def kommentar_setzen(pfad: str, text: str) -> None:
         pass
 
 
+def mail_absender(m: dict) -> str:
+    """Absender einer Mail für den Ordner: Name, sonst die Adresse vor dem @ („info@firma.de“ → „firma.de“ wäre zu grob)."""
+    n = str(m.get("von_name") or "").strip().strip('"')
+    adr = str(m.get("von") or "").strip()
+    if n and "@" not in n:
+        return n
+    return adr.split("@")[0] if "@" in adr else (n or adr)
+
+
+def standardordner(art_ordner: dict) -> list[str]:
+    """Feste Oberordner aus den Mustern je Art („Rechnungen/{Jahr}/{Absender}“ → „Rechnungen“)."""
+    raus = []
+    for m in art_ordner.values():
+        teile = []
+        for t in str(m or "").split("/"):
+            if "{" in t:
+                break
+            if t.strip():
+                teile.append(t.strip())
+        if teile and "/".join(teile) not in raus:
+            raus.append("/".join(teile))
+    return sorted(raus)
+
+
 class Ablage:
     """Verarbeitung (von Dienst und Fenster benutzt)."""
 
@@ -189,6 +213,26 @@ class Ablage:
             self._melden_aussen(text)
         except Exception:  # noqa: BLE001
             pass
+
+    def standardordner_anlegen(self) -> list[str]:
+        """Beim Start: alle Oberordner der Arten im Ablageordner anlegen (Peter 20.12.: „wenn nichts Passendes da ist, kann ich nicht
+        zuordnen“ — „Ziel ändern“ bot nur vorhandene Ordner an, z. B. kein „Protokolle“). Fehlt der Ablageordner (Netzlaufwerk weg),
+        passiert nichts."""
+        e = self.z.einstellung()
+        basis = pfad_aufloesen(e["ziel_basis"])
+        if not basis.parent.is_dir():
+            return []
+        neu = []
+        for t in standardordner({**ab.ART_ORDNER, **(e.get("art_ordner") or {})}):
+            d = basis / t
+            if not d.exists():
+                try:
+                    d.mkdir(parents=True, exist_ok=True); neu.append(t)
+                except OSError:
+                    pass
+        if neu:
+            self.melden(f"Ablageordner angelegt: {', '.join(neu)}")
+        return neu
 
     # ---------- Stand ----------
     def stand_schreiben(self, laeuft: bool = True) -> dict:
@@ -232,7 +276,7 @@ class Ablage:
         return (p.suffix.lower() in ab.DATEITYPEN and not n.startswith(".") and not n.startswith("~$")
                 and not n.endswith((".download", ".crdownload", ".part", ".tmp")))
 
-    def verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "") -> dict | None:
+    def verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "", absender_vorgabe: str = "") -> dict | None:
         """Eine Datei lesen, entscheiden, ablegen oder vorschlagen → Verlaufseintrag bzw. Vorschlag (None = übersprungen).
         Während des Lesens steht „liest gerade …“ im Stand (Ablage-Seite und Menüleiste, 0.1.7 — Peter 19.12.: man sah nicht, dass etwas läuft)."""
         pfad = Path(pfad)
@@ -241,7 +285,7 @@ class Ablage:
         self.z.set("arbeitet", {"datei": pfad.name, "eingang": eingang.get("name", ""), "seit": time.time()})
         self._stand_still()
         try:
-            return self._verarbeiten(eingang, pfad, art_vorgabe)
+            return self._verarbeiten(eingang, pfad, art_vorgabe, absender_vorgabe)
         finally:
             self.z.set("arbeitet", {"datei": "", "eingang": eingang.get("name", ""), "seit": time.time()} if self._durchsehen_laeuft else {})
             self._stand_still()
@@ -252,14 +296,18 @@ class Ablage:
         except Exception:  # noqa: BLE001
             pass
 
-    def _verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "") -> dict | None:
+    def _verarbeiten(self, eingang: dict, pfad: Path, art_vorgabe: str = "", absender_vorgabe: str = "") -> dict | None:
         try:
             kz = kennzeichen(pfad)
         except OSError:
             return None
         with self.z.sperre():
             gesehen = self.z.get("gesehen", {})
-            if gesehen.get(str(pfad)) == kz or any(v.get("datei") == str(pfad) for v in self.z.vorschlaege()):
+            if any(v.get("datei") == str(pfad) for v in self.z.vorschlaege()):
+                return None
+            if gesehen.get(str(pfad)) == kz:
+                if not eingang.get("kopie", True):
+                    self._nachtraeglich_verschieben(pfad)
                 return None
         # Doppelt? (Peter 17.12.) — genau gleiche Datei erkennen, bevor das Modell überhaupt liest
         try:
@@ -296,6 +344,8 @@ class Ablage:
         erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
         if art_vorgabe:                                  # Anhang einer Werbe-Mail → mit in „Werbung“ (Peter 20.12.)
             erk = {**erk, "art": art_vorgabe, "ziel": "", "wie": f"Anhang einer {art_vorgabe}-Mail"}
+        if absender_vorgabe:                             # PDF einer Mail: Absender aus dem Mailkopf, nicht vom Lesen (Peter 20.12.:
+            erk = {**erk, "absender": absender_vorgabe}  # alles lag unter „Mails/2026/Peter Bode“ — dem Empfänger)
         vs = ab.entscheiden(str(pfad), erk, self.z.regeln(), eingang, e["muster"], text, e.get("art_ordner"), self.uhr())
         vs["pruefsumme"] = summe
         vs["text"] = str(text or "")[:1500]                 # für „Wo liegt …?“ im Chat (sucht auch im Inhalt, 0.1.8)
@@ -319,6 +369,27 @@ class Ablage:
         warum = "Testbetrieb (Automatisch aus)" if not eingang.get("auto") else ("ohne Zielordner" if not vs.get("ziel") else "unsicher")
         self.melden(f"Zu prüfen: {pfad.name} – {warum}")
         return vs
+
+    def _nachtraeglich_verschieben(self, pfad: Path) -> None:
+        """Der Eingang steht (inzwischen) auf „Original verschieben“, die Datei wurde aber früher als KOPIE abgelegt und liegt deshalb
+        noch im Eingang (Peter 20.12.: „wird nicht verschoben nach dem Einlesen“). Ist die abgelegte Kopie da und inhaltsgleich,
+        kommt das Original nach „originale“ — Rückgängig holt es zurück. Übersprungene oder zurückgeholte Dateien bleiben liegen."""
+        v = self.z.verlauf()
+        h = next((x for x in v if x.get("quelle") == str(pfad) and x.get("kopie") and not x.get("zurueck")
+                  and Path(x.get("ziel_pfad", "")).is_file()), None)
+        if h is None:
+            return
+        try:
+            if h.get("pruefsumme") and duplikat.pruefsumme(pfad) != h["pruefsumme"]:
+                return
+            ziel = self.z.o / "originale"; ziel.mkdir(parents=True, exist_ok=True)
+            g = ab.frei(ziel / f"{secrets.token_hex(4)}_{pfad.name}")
+            shutil.move(str(pfad), str(g))
+        except OSError as ex:
+            self.melden(f"{pfad.name}: konnte nicht aus dem Eingang genommen werden ({ex})"); return
+        h["kopie"] = False; h["gesichert"] = str(g)
+        self.z.set("verlauf", v)
+        self.melden(f"Verschoben: {pfad.name} war schon als Kopie abgelegt ({h.get('ziel')}) – Original aus dem Eingang genommen")
 
     def fristen(self) -> list[dict]:
         return ab.fristen(self.z.verlauf(), self.z.vorschlaege(), self.uhr())
@@ -388,7 +459,7 @@ class Ablage:
             wohin[name] = (f"{r['ziel']}/{r['name']}" if r.get("ziel_pfad") else
                            "wartet unter „Zu prüfen“" if r.get("id") else "nicht abgelegt (schon bekannt)")
         mailablage.mail_pdf(m, mail_pdf_pfad, wohin or None)
-        rm = self.verarbeiten(teil_eingang, mail_pdf_pfad) or {}
+        rm = self.verarbeiten(teil_eingang, mail_pdf_pfad, absender_vorgabe=mail_absender(m)) or {}
         mail_ort = f"{rm['ziel']}/{rm['name']}" if rm.get("ziel_pfad") else ("wartet unter „Zu prüfen“" if rm.get("id") else "")
         datum = m["datum"].strftime("%d.%m.%Y") if m.get("datum") else ""
         for r in ergebnisse:
@@ -568,6 +639,10 @@ class Beobachter:
                     beob.melden_datei(self.eingang, Path(ev.src_path))
 
         self._halt.clear()
+        try:
+            self.a.standardordner_anlegen()
+        except Exception:  # noqa: BLE001
+            pass
         ordner = [(e, pfad_aufloesen(e["pfad"])) for e in self.a.z.eingaenge()]
         ordner = [(e, d) for e, d in ordner if d.is_dir()]
         if self._obs is None and ordner:

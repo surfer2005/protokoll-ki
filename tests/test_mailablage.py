@@ -42,7 +42,8 @@ def test_mail_im_eingang_wird_zerlegt_und_abgelegt(tmp_path):
     _eml(e / "mail.eml")
     a.durchsehen(ein)
     v = a.z.verlauf()
-    assert sorted(h["ziel"] for h in v) == ["Mails/2026/Allianz", "Rechnungen/2026/Allianz"]
+    # Mail-PDF nach dem Absender aus dem Mailkopf („Allianz Kundenservice“), nicht nach dem, was die KI liest (Peter 20.12.)
+    assert sorted(h["ziel"] for h in v) == ["Mails/2026/Allianz Kundenservice", "Rechnungen/2026/Allianz"]
     assert all(Path(h["ziel_pfad"]).is_file() for h in v)
     assert not (e / "mail.eml").exists() and list(e.iterdir()) == []        # verschoben: Eingang leer, keine Teile liegen geblieben
     assert a.fristen()[0]["frist"].strftime("%d.%m.%Y") == "15.01.2027"
@@ -112,3 +113,10 @@ def test_apple_mail_anhang_in_verschachtelter_mail(tmp_path):
     p = tmp_path / "m.eml"; p.write_bytes(aussen.as_bytes())
     m = mailablage.mail_lesen(p)
     assert [n for n, _ in m["anhaenge"]] == ["Biochemie__2027.docx"]
+
+
+def test_mail_absender_aus_dem_kopf():
+    from protokoll_ki.ablage_dienst import mail_absender
+    assert mail_absender({"von_name": "Marcel Nause", "von": "m.nause@ib-nause.de"}) == "Marcel Nause"
+    assert mail_absender({"von_name": "m.nause@ib-nause.de", "von": "m.nause@ib-nause.de"}) == "m.nause"
+    assert mail_absender({"von_name": "", "von": ""}) == ""

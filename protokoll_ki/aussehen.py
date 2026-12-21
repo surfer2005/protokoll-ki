@@ -252,6 +252,7 @@ def stylesheet(n: str) -> str:
     QPushButton[link="true"]:hover {{ background: transparent; text-decoration: underline; }}
     QPushButton[link="true"]:disabled {{ color: {c['blass']}; background: transparent; }}
     QPushButton[gross="true"] {{ padding: 9px 20px; font-size: 14px; font-weight: 600; }}
+    QPushButton[zeile="true"] {{ padding: 3px 10px; font-size: 12px; min-height: 0; }}
     QTreeWidget#rollenbaum {{ border: none; background: transparent; }}
     QTreeWidget#rollenbaum::item {{ border-bottom: 1px solid {c['flaeche2']}; padding: 2px 0; }}
     QTreeWidget#rollenbaum::item:selected, QTreeWidget#rollenbaum::item:hover {{ background: transparent; color: {c['text']}; }}

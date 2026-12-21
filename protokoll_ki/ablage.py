@@ -192,9 +192,10 @@ def entscheiden(datei: str, erk: dict, regeln: list[dict], eingang: dict, muster
         ziel = ziel_fuellen(ordner.get(art, ART_ORDNER["Sonstiges"]), erk, heute)
     if erk.get("ziel"):                                  # die KI hat einen vorhandenen Ordner genannt
         genannt = str(erk["ziel"]).strip("/")
-        # … aber nur den OBERordner des eingestellten Musters („Rechnungen“ statt „Rechnungen/2026/Firma“) → das Muster gilt
-        # (Peter 20.12.: „war das nicht so, dass die Rechnungen nach Firma sortiert werden?“)
-        if not (ziel and ziel.lower().startswith(genannt.lower() + "/")):
+        # Das eingestellte Muster der Art gilt (Peter 20.12.: Rechnungen nach Firma, Mails nach Absender — die KI hatte für eine Mail
+        # von Marcel Nause den vorhandenen Ordner „Mails/2026/Peter Bode“ genannt). Der genannte Ordner zählt nur, wenn das Muster
+        # nichts ergibt oder er UNTER dem Ziel des Musters liegt (z. B. ein selbst angelegter Unterordner).
+        if not ziel or art == "Sonstiges" or genannt.lower().startswith(ziel.lower() + "/"):
             ziel = genannt
     if not bekannt(art):
         ziel = ""

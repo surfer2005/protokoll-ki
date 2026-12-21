@@ -3,7 +3,7 @@ import re
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QFrame, QLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea,
+from PySide6.QtWidgets import (QFrame, QPushButton, QLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QScrollArea,
                                QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .aussehen import MODI, symbol, ton
@@ -268,3 +268,23 @@ def leise(text: str) -> QLabel:
     return lab
 
 
+
+
+def zeilen_knoepfe(*knoepfe) -> QWidget:
+    """Knöpfe in einer Tabellenzeile — überall gleich groß und gleich aussehend (Peter 20.12.: Verlauf, Protokoll, Fristen
+    sahen verschieden aus, im Verlauf waren sie abgeschnitten). knoepfe = (Text, Aufruf) oder (Text, Aufruf, Hinweis)."""
+    z = QWidget(); h = QHBoxLayout(z); h.setContentsMargins(4, 2, 4, 2); h.setSpacing(6)
+    for k in knoepfe:
+        b = QPushButton(k[0]); b.setProperty("zeile", True); b.clicked.connect(lambda _=False, f=k[1]: f())
+        if len(k) > 2 and k[2]:
+            b.setToolTip(k[2])
+        h.addWidget(b)
+    h.addStretch()
+    return z
+
+
+def tabelle_spalte_passend(t, spalte: int) -> None:
+    """Spalte mit Knöpfen so breit wie ihr Inhalt (nicht abgeschnitten)."""
+    breit = max((t.cellWidget(i, spalte).sizeHint().width() for i in range(t.rowCount()) if t.cellWidget(i, spalte)), default=0)
+    if breit:
+        t.setColumnWidth(spalte, breit + 4)

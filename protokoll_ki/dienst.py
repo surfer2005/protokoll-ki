@@ -190,6 +190,7 @@ def main_dienst() -> None:
         if zustand["engine"] is None:
             zustand["engine"] = Engine(laden().get("modell") or cfg.get("modell") or VORGABE_MODELL, plaetze=1, port=PORT_CHAT, pid_datei=PID_CHAT)
         e = zustand["engine"]
+        zustand["zuletzt"] = time.time()      # VOR dem Start: sonst hält der Leerlauf-Wecker das gerade startende Modell an
         if not e.bereit():
             e.starten()
         zustand["zuletzt"] = time.time()
@@ -222,7 +223,9 @@ def main_dienst() -> None:
 
     def ruhe():
         e = zustand["engine"]
-        if e is not None and e.bereit() and time.time() - zustand["zuletzt"] > LEERLAUF_S:
+        arbeitet = bool(a.z.get("arbeitet", {}).get("datei"))      # liest gerade eine Datei → nicht anhalten
+        if (e is not None and e.bereit() and not e.startet() and not arbeitet
+                and time.time() - zustand["zuletzt"] > LEERLAUF_S):
             e.stoppen()
         leiste.auffrischen()
     t = QTimer(); t.timeout.connect(ruhe); t.start(60_000)

@@ -59,7 +59,7 @@ def test_seiten_wie_im_dummy(fenster):
     assert [r.tabText(i) for i in range(r.count())] == ["Chat", "Protokolle", "Ablage", "Scannen", "Protokoll", "Vorlagen", "Namen", "So geht's",
                                                         "Einstellungen"]
     assert [f.einst.reiter.tabText(i).replace("&&", "&") for i in range(f.einst.reiter.count())] == [
-        "Protokolle", "Chat & Stimme", "Browser-Zugang", "Ablage", "Allgemein"]
+        "Allgemein", "Protokolle", "Chat & Stimme", "Browser-Zugang", "Ablage"]   # Allgemein vorn (Peter 20.12.)
     for k in f.seiten:
         f.zeigen(k); app.processEvents()
     f.sprache("en")
@@ -284,8 +284,16 @@ def test_protokoll_zur_datei_und_firmenordner():
     erk = {"art": "Rechnung", "absender": "ib datentechnik", "datum": "2026-12-19", "ziel": "Rechnungen", "sicher": 95}
     vs = ab.entscheiden("/e/a.pdf", erk, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)
     assert vs["ziel"].startswith("Rechnungen/2026/"), vs["ziel"]
-    erk2 = dict(erk, ziel="Buchhaltung/Lieferanten")    # einen ANDEREN vorhandenen Ordner nimmt sie weiter
-    assert ab.entscheiden("/e/a.pdf", erk2, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"] == "Buchhaltung/Lieferanten"
+    # 21.12.: ein ANDERER von der KI genannter Ordner verdrängt das Muster nicht mehr (Mail von Marcel Nause lag unter „Peter Bode“);
+    # eigene Ablageorte gehen über Regeln. Ein Unterordner des Muster-Ziels und „Sonstiges“ bleiben der KI überlassen.
+    erk2 = dict(erk, ziel="Buchhaltung/Lieferanten")
+    assert ab.entscheiden("/e/a.pdf", erk2, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"] == "Rechnungen/2026/ib datentechnik"
+    erk3 = dict(erk, ziel="Rechnungen/2026/ib datentechnik/Wartung")
+    assert ab.entscheiden("/e/a.pdf", erk3, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"].endswith("/Wartung")
+    erk4 = dict(erk, art="Sonstiges", ziel="Buchhaltung/Lieferanten")
+    assert ab.entscheiden("/e/a.pdf", erk4, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"] == "Buchhaltung/Lieferanten"
+    mail = {"art": "Mail", "absender": "Marcel Nause", "datum": "2026-12-19", "ziel": "Mails/2026/Peter Bode", "sicher": 95}
+    assert ab.entscheiden("/e/m.pdf", mail, [], {"auto": True, "name": "E"}, ab.MUSTER, "", None)["ziel"] == "Mails/2026/Marcel Nause"
 
 
 def test_ordner_hineinziehen(tmp_path):

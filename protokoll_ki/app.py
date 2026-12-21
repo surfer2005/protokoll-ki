@@ -203,9 +203,9 @@ class Fenster(QMainWindow):
         self.liste.neu.connect(lambda: self.zeigen("chat"))                 # „Neues Protokoll“ → im Chat (0.1.10)
         self.neu.zum_chat.connect(lambda: (self.neu.herkunft_setzen(None), self.zeigen("chat")))
         self.neu.zur_liste.connect(lambda: self.zeigen("liste"))
-        i_abl = self.einst.reiter.insertTab(self.einst.reiter.count() - 1, rollen(self.ablage_seite.einrichtung), "Ablage")   # vor „Allgemein“
+        i_abl = self.einst.reiter.addTab(rollen(self.ablage_seite.einrichtung), "Ablage")   # „Allgemein“ steht vorn (Peter 20.12.)
         self.ablage_seite.eingaenge_geaendert.connect(self._beobachten_wenn_noetig)
-        self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(2)))
+        self.scan.zu_einstellungen.connect(lambda: (self.zeigen("einstellungen"), self.einst.reiter.setCurrentIndex(next(i for i in range(self.einst.reiter.count()) if self.einst.reiter.tabText(i) == "Browser-Zugang"))))
         self.einst.aussehen_gewaehlt.connect(self.aussehen)
         self.einst.sprache_gewaehlt.connect(self.sprache)
         self.einst.zugang_geaendert.connect(self._zugang_neu)

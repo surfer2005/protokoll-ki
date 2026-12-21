@@ -648,9 +648,12 @@ class Engine:
         # liegt das Modell schon vollständig da, gibt es gar keine Download-Anzeige, nur „wird in den Arbeitsspeicher geladen“.
         vorher, geaendert, beginn = modell_bytes(self.modell_key), 0.0, time.time()
         schon_da = True                             # 0.1.40: Download ist vorher erledigt — hier nur noch in den Arbeitsspeicher
+        proc = self.proc
         while time.time() < ende:
-            if self.proc.poll() is not None:
-                raise EngineFehler(f"Rechenprogramm beendet (Code {self.proc.returncode}) — siehe {self.log}")
+            if self.proc is not proc:       # während des Starts von außen angehalten (Leerlauf, Modellwechsel) — kein AttributeError
+                raise EngineFehler("angehalten")   # (Peter 20.12.: „'NoneType' object has no attribute 'poll'“ im Protokoll)
+            if proc.poll() is not None:
+                raise EngineFehler(f"Rechenprogramm beendet (Code {proc.returncode}) — siehe {self.log}")
             if self.bereit():
                 self.melden(f"{self.modell_name} ist bereit.")
                 if eigenes_modell(self.modell_key) is None:
@@ -665,6 +668,14 @@ class Engine:
 
     angehalten = False             # gewollt angehalten (Anhalten/Modellwechsel) → kein neuer Versuch
     _start_sperre = None
+
+    def startet(self) -> bool:
+        """Läuft gerade ein Start (Sperre belegt)? Dann darf niemand wegen Leerlauf anhalten."""
+        sp = self._start_sperre
+        if sp is None or not sp.acquire(blocking=False):
+            return sp is not None
+        sp.release()
+        return False
 
     def stoppen(self) -> None:
         self.angehalten = True
