@@ -75,9 +75,10 @@ def test_vorschau_scharf_und_gross(app):
     g = v.gross_oeffnen(modal=False); app.processEvents()
     assert g is not None and g.isVisible()
     vorher = g.prozent.text(); g._schritt(1); assert g.prozent.text() != vorher
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
-    QTest.keyClick(g, Qt.Key_Escape); app.processEvents()
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    # ohne PySide6.QtTest: das steckt nicht in der gebauten App, und dort laufen diese Prüfungen auch
+    app.sendEvent(g, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier)); app.processEvents()
     assert not g.isVisible()
 
 
