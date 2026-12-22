@@ -164,6 +164,11 @@ class Fenster(QMainWindow):
     def _angaben_neu(self):
         from .meine_angaben import angaben
         self._begruessung()
+        wer = self.cfg.get("verfasser", "")                  # Name im Ablage-Verlauf („von …“) sofort, nicht erst nach Neustart
+        if wer:
+            self.ablage.wer = wer
+            if hasattr(self, "ablage_seite"):
+                self.ablage_seite.wer = wer
         try:
             self.werkbank.namen.ich_setzen(angaben(self.cfg))
         except Exception as ex:  # noqa: BLE001
@@ -233,7 +238,7 @@ class Fenster(QMainWindow):
         self.einst.angaben_geaendert.connect(self._angaben_neu)
         self._gruss_takt = QTimer(self); self._gruss_takt.setInterval(10 * 60 * 1000); self._gruss_takt.timeout.connect(self._begruessung)
         self._gruss_takt.start(); self._angaben_neu()
-        self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
+        self.lader.fertig.connect(lambda *_a: (self.einst.modelle_fuellen(), self.chat.nachholen_anbieten()))
         self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
         # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage; dazu die Fläche in der Seitenleiste (0.1.9, Peter 19.12.)
         self.setAcceptDrops(True)
@@ -246,6 +251,7 @@ class Fenster(QMainWindow):
             QTimer.singleShot(700, self.erste_einrichtung)
         self._aufnahme_uhr = QTimer(self); self._aufnahme_uhr.timeout.connect(self.aufnahme_pruefen); self._aufnahme_uhr.start(1000)
         self._dienst_uhr = QTimer(self); self._dienst_uhr.timeout.connect(self._beobachten_pruefen); self._dienst_uhr.start(30_000)
+        QTimer.singleShot(1500, self.chat.nachholen_anbieten)      # Aufnahmen ohne Abschrift (z. B. Whisper fehlte) gleich anbieten
 
     def erste_einrichtung(self):
         from .einrichtung import ErsteEinrichtung, anwenden

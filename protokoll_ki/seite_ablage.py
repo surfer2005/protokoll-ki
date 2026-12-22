@@ -187,12 +187,12 @@ class AblageSeite(QWidget):
         while self.vs_lay.count():
             it = self.vs_lay.takeAt(0)
             if it.widget():
-                it.widget().deleteLater()
+                it.widget().hide(); it.widget().deleteLater()       # sofort weg, nicht erst beim Löschen (sonst kurz übereinander)
             elif it.layout():
                 while it.layout().count():
                     x = it.layout().takeAt(0).widget()
                     if x:
-                        x.deleteLater()
+                        x.hide(); x.deleteLater()
         self.a.vorschlaege_aufraeumen()
         vl = self.a.z.vorschlaege()
         self.reiter.setTabText(0, f"Zu prüfen ({len(vl)})" if vl else "Zu prüfen")

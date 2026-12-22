@@ -19,6 +19,17 @@ def fragen_entfernen(eltern, name: str, gb: str) -> bool:
     return box.clickedButton() is ja
 
 
+def fehler_lesbar(text: str) -> str:
+    """Technische Ladefehler → ein Satz, den man ohne Vorwissen versteht (Rest im Tooltip)."""
+    t = str(text or "")
+    if any(x in t for x in ("Max retries", "NameResolution", "ConnectionError", "Connection aborted", "timed out", "Temporary failure",
+                            "Failed to establish", "getaddrinfo")):
+        return "keine Verbindung zum Internet – später noch einmal „Laden“."
+    if "No space left" in t or "Errno 28" in t:
+        return "nicht genug freier Speicher auf dem Mac."
+    return t.strip().splitlines()[-1][:160] if t.strip() else "unbekannter Fehler"
+
+
 class ModellListe(QWidget):
     veraendert = Signal()                # ein Modell kam dazu oder wurde entfernt → Auswahlfelder neu füllen
 
@@ -44,7 +55,8 @@ class ModellListe(QWidget):
         self.frei_text = ""                    # „… entfernt — n GB frei geworden“ (bis zum nächsten Laden/Entfernen)
         self.zeilen: dict[str, dict] = {}      # Modell-ID → {name, groesse, stand, wer, aktion} (Anzeige, auch für Prüfungen)
         lader.geaendert.connect(self.zeichnen)
-        lader.fertig.connect(lambda _m, _f: (self.pruefen(), self.veraendert.emit()))
+        self.fehler: dict[str, str] = {}       # Modell-ID → letzter Ladefehler (bis zum nächsten „Laden“)
+        lader.fertig.connect(self._fertig)
         self.pruefen()
 
     def resizeEvent(self, ev) -> None:
@@ -60,6 +72,19 @@ class ModellListe(QWidget):
         h = lay.totalHeightForWidth(self.width())
         if h > 0 and h != self.minimumHeight():
             self.setMinimumHeight(h)
+
+    def _fertig(self, mid: str, fehler: str) -> None:
+        """Laden beendet. 0.1.14 (Durchsicht 22.12.): ein Fehler (kein Netz, Platte voll, Prüfsumme) stand nirgends — die Zeile sprang
+        still auf „nicht geladen“ zurück. Jetzt bleibt er rot in der Zeile stehen, bis man wieder „Laden“ drückt."""
+        from .lader import ABGEBROCHEN
+        if fehler and fehler != ABGEBROCHEN:
+            self.fehler[mid] = fehler_lesbar(fehler)
+        else:
+            self.fehler.pop(mid, None)
+        self.pruefen(); self.veraendert.emit()
+
+    def _laden(self, mid: str) -> None:
+        self.fehler.pop(mid, None); self.lader.anstellen(mid)
 
     def pruefen(self):
         """Stand „auf dem Mac“ neu vom Mac lesen (nach Laden/Entfernen; beim Zeichnen nur aus dem Zwischenspeicher)."""
@@ -94,12 +119,15 @@ class ModellListe(QWidget):
             da = self.da(e["id"])
             if da and e.get("gb"):
                 belegt += e["gb"]
-            name = QLabel(e["name"] + (f"<br><span style='font-size:11px'>für den Mac mini · ab {e['ram']} GB Arbeitsspeicher</span>" if e.get("ram") else ""))
+            name = QLabel(e["name"] + (f"<br><span style='font-size:11px'>nur für große Macs · ab {e['ram']} GB Arbeitsspeicher</span>" if e.get("ram") else ""))
             name.setTextFormat(Qt.RichText); name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); name.setWordWrap(True)
             groesse = QLabel(e.get("groesse") or "—"); groesse.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             stand = QLabel((("wartet …" if laedt.get("wartet") else f"lädt … {laedt.get('prozent') or 0} %") if laedt else
                             ("✓ auf dem Mac" if da else "nicht geladen")))
             ton(stand, "blau" if laedt else ("gruen" if da else "leise"))
+            if not laedt and not da and self.fehler.get(e["id"]):
+                stand.setText("Laden ging nicht: " + self.fehler[e["id"]]); stand.setWordWrap(True); ton(stand, "rot")
+                stand.setToolTip(self.fehler[e["id"]])
             wer_liste = self.benutzt_von(e["id"])
             wofuer = modelle.ZWECK.get(e["id"]) or (", ".join(wer_liste) or "—")
             wer = QLabel(wofuer); wer.setWordWrap(True); wer.setMaximumWidth(230); ton(wer, "leise")
@@ -116,7 +144,7 @@ class ModellListe(QWidget):
             elif not modelle.passt(e, self.ram):
                 aktion = QLabel(f"braucht ab {e['ram']} GB\nArbeitsspeicher"); ton(aktion, "leise"); aktion.setAlignment(Qt.AlignRight)
             elif not da and not e.get("nur_entfernen"):
-                aktion = QPushButton("Laden"); aktion.clicked.connect(lambda _=False, mid=e["id"]: self.lader.anstellen(mid))
+                aktion = QPushButton("Laden"); aktion.clicked.connect(lambda _=False, mid=e["id"]: self._laden(mid))
                 self.knoepfe[e["id"]] = aktion
             elif not e.get("eigen"):
                 aktion = QPushButton("Entfernen …"); ton(aktion, "rot")

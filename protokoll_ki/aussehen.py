@@ -131,9 +131,26 @@ def pfeil_datei(n: str) -> str:
     return f.as_posix()
 
 
+def haken_datei() -> str:
+    """Weißer Haken für angekreuzte Kästchen (0.1.14, Durchsicht 22.12.: im dunklen Modus zeigte Fusion nur einen Haken ohne Kästchen,
+    angekreuzt und nicht angekreuzt waren kaum zu unterscheiden)."""
+    import tempfile
+    from pathlib import Path
+    f = Path(tempfile.gettempdir()) / "protokoll-ki-haken.svg"
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14"><path d="M3.2 7.4 5.9 10 10.8 4.4" fill="none" '
+           'stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+    try:
+        if not f.exists() or f.read_text() != svg:
+            f.write_text(svg)
+    except OSError:
+        return ""
+    return f.as_posix()
+
+
 def stylesheet(n: str) -> str:
     c = FARBEN[n]
     pfeil = pfeil_datei(n)
+    haken = haken_datei()
     return f"""
     QWidget {{ color: {c['text']}; font-size: 13px; }}
     QMainWindow, QWidget#inhalt, QScrollArea, QScrollArea > QWidget > QWidget#seite {{ background: {c['bg']}; }}
@@ -302,11 +319,15 @@ def stylesheet(n: str) -> str:
     QToolButton[chip="true"][gefahr="true"]:hover {{ border-color: {c['rot']}; }}
     QLabel#doppelt {{ background: {c['gelb_weich']}; color: {c['text']}; border-radius: 8px; padding: 6px 10px; font-weight: 600; }}
     QListView::indicator {{ width: 14px; height: 14px; border: 1px solid {c['linie_stark']}; border-radius: 4px; background: {c['flaeche']}; }}
-    QListView::indicator:checked {{ background: {c['primaer']}; border-color: {c['primaer']}; }}
+    QListView::indicator:checked {{ background: {c['primaer']}; border-color: {c['primaer']}; image: url("{haken}"); }}
+    QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {c['linie_stark']}; border-radius: 4px; background: {c['flaeche']}; }}
+    QCheckBox::indicator:checked {{ background: {c['primaer']}; border-color: {c['primaer']}; image: url("{haken}"); }}
+    QCheckBox::indicator:disabled {{ background: {c['flaeche2']}; }}
     QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid {c['linie_stark']}; background: {c['flaeche']}; }}
     QRadioButton::indicator {{ border-radius: 8px; }}
     QRadioButton::indicator:checked {{ background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['primaer']}, stop:0.45 {c['primaer']}, stop:0.55 {c['flaeche']}, stop:1 {c['flaeche']}); border-color: {c['primaer']}; }}
     QFrame#versand {{ background: {c['flaeche']}; border: 2px solid {c['primaer']}; border-radius: 10px; }}
+    QFrame#versand QScrollArea, QFrame#versand QScrollArea > QWidget > QWidget#versand_innen {{ background: {c['flaeche']}; border: none; }}
     QFrame#zustzeile {{ background: {c['primaer_weich']}; border-radius: 8px; }}
     QLabel#aufnpunkt {{ color: {c['rot']}; font-size: 18px; }}
     QPushButton#aufnstopp {{ background: {c['rot']}; color: white; border-radius: 6px; padding: 5px 12px; border: none; }}
@@ -322,6 +343,16 @@ def stylesheet(n: str) -> str:
     QToolButton#aufnehmen:hover {{ background: {c['flaeche2']}; border-color: {c['rot']}; }}
     QToolButton#aufnehmen:disabled {{ color: {c['blass']}; }}
     QLabel#chip {{ border: 1px solid {c['linie_stark']}; border-radius: 11px; padding: 4px 12px; background: {c['flaeche']}; font-size: 12px; }}
+    /* ---- Briefpapier (0.1.14): Vorschaubild, großes Vorschau-Fenster, Farbpunkte ---- */
+    QLabel#blatt {{ background: #FFFFFF; border: 1px solid {c['linie_stark']}; border-radius: 3px; color: #57625A; }}
+    QLabel#blatt:hover, QLabel#blatt:focus {{ border: 1px solid {c['primaer']}; }}
+    QLabel#blattgross {{ background: #FFFFFF; border: 1px solid {c['linie_stark']}; }}
+    QWidget#vorschauleiste {{ background: {c['flaeche']}; border-bottom: 1px solid {c['linie']}; }}
+    QScrollArea#vorschauflaeche, QWidget#vorschauinnen {{ background: {c['flaeche3']}; }}
+    QFrame#logofeld {{ background: #FFFFFF; border: 1px dashed {c['linie_stark']}; border-radius: 8px; }}
+    QToolButton[farbpunkt="true"] {{ border-radius: 14px; border: 2px solid {c['linie_stark']}; }}
+    QToolButton[farbpunkt="true"]:hover {{ border: 2px solid {c['leise']}; }}
+    QToolButton[farbpunkt="true"]:checked {{ border: 3px solid {c['text']}; }}
     """
 
 

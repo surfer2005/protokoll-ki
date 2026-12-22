@@ -20,8 +20,9 @@ def quelle(nachrichten: list, bitte: str) -> str:
     for m in nachrichten[-10:]:
         if m.get("wahl") or m.get("mail") or m.get("entwurf") or m.get("app"):
             continue                                   # Hinweise der App selbst („Dafür brauche ich …“) sind kein Inhalt
-        if m.get("role") == "user" and absicht.erkennen(m.get("content", ""))["art"] != "chat":
-            continue                                   # Bitten an die App („Protokoll erstellen“) ebenso
+        if m.get("role") == "user" and absicht.erkennen(m.get("content", ""))["art"] != "chat" \
+                and len(m.get("content", "").split()) <= 6:
+            continue                                   # kurze Bitten an die App („Protokoll erstellen“) ebenso; eine lange Brief-Bitte trägt Inhalt (0.1.14)
         if m.get("role") == "user" and m.get("content", "").strip() == bitte.strip():
             continue
         wer = "Nutzer" if m.get("role") == "user" else "Assistent"
@@ -43,14 +44,39 @@ def auftrag(nachrichten: list, bitte: str) -> list[dict]:
     return [{"role": "system", "content": SYSTEM + heute}, {"role": "user", "content": inhalt}]
 
 
-def zerlegen(antwort: str) -> dict:
-    """Antwort des Modells → {betreff, text}. Ohne „Betreff:“-Zeile: erste Zeile als Betreff, wenn kurz, sonst leer."""
-    t = (antwort or "").strip()
-    t = re.sub(r"^```\w*\n?|```$", "", t).strip()
-    m = re.match(r"(?is)^\**\s*betreff\s*:\s*\**\s*(.+?)\s*\n(.*)$", t)
-    if m:
-        return {"betreff": m.group(1).strip().strip("*").strip(), "text": m.group(2).strip()}
-    erste, _, rest = t.partition("\n")
-    if rest.strip() and len(erste) <= 80:
-        return {"betreff": erste.strip(), "text": rest.strip()}
-    return {"betreff": "", "text": t}
+BETREFF = re.compile(r"(?i)^\s*(betreff|betr\.|subject)\s*:\s*(.*)$")
+ANREDE = re.compile(r"(?i)^\s*(sehr\s+geehrte|liebe[rs]?\b|hallo\b|guten\s+(tag|morgen|abend)\b|moin\b|hi\b|servus\b)")
+
+
+def zerlegen(antwort: str, name: str = "") -> dict:
+    """Antwort des Modells → {betreff, text}. Ohne „Betreff:“-Zeile: erste Zeile als Betreff, wenn kurz und keine Anrede, sonst leer.
+    0.1.14 (Durchsicht 22.12.): Einleitung („Hier ist die Mail:“) und Markdown fallen weg; was die KI unter den Gruß schreibt
+    („[Dein Name]“, „[Name]“), wird durch den eigenen Namen aus „Meine Angaben“ ersetzt — nie bleibt ein Platzhalter in der Mail."""
+    from .brief import _saeubern
+    from .meine_angaben import gruss_bereinigen
+    zeilen = _saeubern(antwort).splitlines()
+    betreff = ""
+    i = next((k for k, z in enumerate(zeilen[:6]) if BETREFF.match(z)), None)
+    if i is not None:
+        betreff = BETREFF.match(zeilen[i]).group(2).strip()
+        k = i + 1
+        if not betreff:
+            while k < len(zeilen) and not zeilen[k].strip():
+                k += 1
+            if k < len(zeilen) and not ANREDE.match(zeilen[k]):
+                betreff = zeilen[k].strip(); k += 1
+        zeilen = zeilen[k:]
+    t = "\n".join(zeilen).strip()
+    if i is None:
+        erste, _, rest = t.partition("\n")
+        e = erste.strip()
+        if rest.strip() and len(e) <= 80 and not ANREDE.match(e) and not e.endswith((",", ":", ".", "!")):
+            betreff, t = e, rest.strip()
+    ohne = gruss_bereinigen(t, name)
+    if ohne != t.rstrip() or name:
+        zz = ohne.splitlines()
+        from .brief import ist_gruss
+        if name and zz and ist_gruss(zz[-1]):
+            ohne += "\n" + name                   # Gruß ohne Namen → eigener Name darunter
+        t = ohne
+    return {"betreff": betreff.strip("* "), "text": t.strip()}

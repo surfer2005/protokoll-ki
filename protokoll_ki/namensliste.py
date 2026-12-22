@@ -147,8 +147,12 @@ def zeilen_aus_tabelle(reihen: list[list]) -> list[dict]:
     if spalten:
         reihen = reihen[1:]
     else:
-        # ohne Kopfzeile: bisherige Reihenfolge Name; Funktion; E-Mail; Handy (Name „Nachname, Vorname“ wird geteilt)
-        spalten = ["name", "funktion", "email", "handy"]
+        # ohne Kopfzeile: die Reihenfolge, die am Knopf steht — Nachname; Vorname; Funktion; E-Mail; Handy. Die frühere Reihenfolge
+        # Name; Funktion; E-Mail; Handy gilt nur, wenn die E-Mail erkennbar in der 3. Spalte steht (0.1.14, Durchsicht 22.12.:
+        # vorher wurde eine Liste ohne Kopfzeile still falsch gelesen — Vorname als Funktion, E-Mail als Handy)
+        def at(i):
+            return sum(1 for r in reihen if len(r) > i and "@" in str(r[i] or ""))
+        spalten = ["name", "funktion", "email", "handy"] if at(2) > at(3) else list(SPALTEN)
     raus = []
     for r in reihen:
         d = {}

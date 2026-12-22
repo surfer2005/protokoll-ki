@@ -15,6 +15,12 @@ POSTEINGANG = Path.home() / "Documents" / "00_Posteingang"
 ABLAGE = Path.home() / "Documents" / "Ablage"
 
 
+def _erklaerung(text: str) -> QLabel:
+    from .aussehen import ton
+    l = QLabel(text); l.setWordWrap(True); l.setContentsMargins(24, 0, 0, 4); ton(l, "leise")
+    return l
+
+
 class ErsteEinrichtung(QDialog):
     def __init__(self, eltern=None):
         super().__init__(eltern)
@@ -26,18 +32,21 @@ class ErsteEinrichtung(QDialog):
         self.ziel = self._ordner(v, "2. Ablage – hierhin sortiert die App (Rechnungen, Verträge, Protokolle …)", ABLAGE)
         v.addWidget(QLabel("3. Was passiert mit dem Dokument im Posteingang?"))
         g = QButtonGroup(self)
-        self.verschieben = QRadioButton("Verschieben – der Posteingang wird leer, man sieht sofort, was noch offen ist (empfohlen)")
-        self.kopie = QRadioButton("Kopie ablegen – das Original bleibt im Posteingang")
-        self.verschieben.setChecked(True); g.addButton(self.verschieben); g.addButton(self.kopie); v.addWidget(self.verschieben); v.addWidget(self.kopie)
-        self.hintergrund = QCheckBox("Im Hintergrund laufen lassen – auch wenn das Fenster zu ist (empfohlen)"); self.hintergrund.setChecked(True)
-        v.addWidget(self.hintergrund)
+        # Knöpfe kurz, Erklärung darunter umbrechend (0.1.14, Durchsicht 22.12.: lange Knopftexte wurden rechts abgeschnitten)
+        self.verschieben = QRadioButton("Verschieben (empfohlen)")
+        self.kopie = QRadioButton("Kopie ablegen")
+        self.verschieben.setChecked(True); g.addButton(self.verschieben); g.addButton(self.kopie)
+        v.addWidget(self.verschieben); v.addWidget(_erklaerung("Der Posteingang wird leer – man sieht sofort, was noch offen ist."))
+        v.addWidget(self.kopie); v.addWidget(_erklaerung("Das Original bleibt im Posteingang."))
+        self.hintergrund = QCheckBox("Im Hintergrund laufen lassen (empfohlen)"); self.hintergrund.setChecked(True)
+        v.addWidget(self.hintergrund); v.addWidget(_erklaerung("Dann legt die App auch ab, wenn das Fenster zu ist."))
         z = QHBoxLayout(); z.addStretch()
         spaeter = QPushButton("Später"); spaeter.clicked.connect(self.reject)
         ok = QPushButton("Einrichten"); primaer(ok); ok.clicked.connect(self.accept); ok.setDefault(True)
         z.addWidget(spaeter); z.addWidget(ok); v.addLayout(z)
 
     def _ordner(self, v, text: str, vorgabe: Path) -> QLineEdit:
-        v.addWidget(QLabel(text))
+        l = QLabel(text); l.setWordWrap(True); v.addWidget(l)
         z = QHBoxLayout(); f = QLineEdit(str(vorgabe)); b = QPushButton("Wählen …")
         b.clicked.connect(lambda: (lambda d: d and f.setText(d))(QFileDialog.getExistingDirectory(self, text, f.text())))
         z.addWidget(f, 1); z.addWidget(b); v.addLayout(z)
@@ -80,7 +89,7 @@ SO_GEHTS = [
                "„Kopieren“ und in eine Nachricht einfügen."),
     ("Fristen", "Zahlungsziele und Fristen liest die App mit. Ablage → „Fristen“, eine Woche vorher kommt eine Mitteilung; „In Kalender“ "
                 "legt einen Termin an."),
-    ("Besprechung am Handy aufnehmen", "Im Browser (Chat im Heimnetz, mit HTTPS) → Protokolle → „Besprechung aufnehmen“: Zustimmung "
+    ("Besprechung am Handy aufnehmen", "Im Browser (Einstellungen → Browser-Zugang, mit HTTPS) → Protokolle → „Besprechung aufnehmen“: Zustimmung "
                                        "ankreuzen, starten, Bildschirm anlassen. Danach schreibt der Mac ab, der Text steht in den Notizen."),
     ("Diktieren", "Im Chat: 🎤 = schnell (Diktat von macOS), 🎤 mit Wellen = genau (Whisper)."),
     ("Suchen", "Im Chat fragen: „Wo ist die Police der Allianz?“ — die App sucht in Namen, Ordnern und im Inhalt."),

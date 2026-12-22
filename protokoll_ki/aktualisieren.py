@@ -43,7 +43,10 @@ def neueste(holen=None) -> dict:
             kopf = {"User-Agent": AGENT, "Accept": "application/vnd.github+json"}
             if os.environ.get("PROTOKOLL_KI_GITHUB_TOKEN"):          # nur im Mac-Bau: geteilte Rechner treffen sonst die Abfragegrenze (403)
                 kopf["Authorization"] = "Bearer " + os.environ["PROTOKOLL_KI_GITHUB_TOKEN"]
-            r = requests.get(API, headers=kopf, timeout=20)
+            try:
+                r = requests.get(API, headers=kopf, timeout=20)
+            except requests.RequestException as ex:      # 0.1.14: ohne Netz verständlich statt „HTTPSConnectionPool(… Max retries …)“
+                raise UpdateFehler("Keine Verbindung zum Internet (GitHub nicht erreichbar) – bitte später noch einmal.") from ex
             if r.status_code in (403, 429):
                 raise UpdateFehler("GitHub nimmt gerade zu viele Abfragen von diesem Anschluss an – bitte in einer Stunde noch einmal.")
             if r.status_code != 200:
@@ -69,16 +72,19 @@ def laden(info: dict, fortschritt=lambda p: None) -> Path:
     h = hashlib.sha256()
     with netzwache.freigabe("Neue Version laden", "Update"):
         import requests
-        with requests.get(info["zip_url"], headers={"User-Agent": AGENT}, timeout=60, stream=True) as r, open(zipf, "wb") as f:
-            if r.status_code != 200:
-                raise UpdateFehler(f"Laden ging nicht (GitHub antwortet mit {r.status_code}).")
-            gesamt, n = info.get("groesse") or 0, 0
-            for b in r.iter_content(1 << 20):
-                if not b:
-                    continue
-                f.write(b); h.update(b); n += len(b)
-                if gesamt:
-                    fortschritt(min(99, n * 100 // gesamt))
+        try:
+            with requests.get(info["zip_url"], headers={"User-Agent": AGENT}, timeout=60, stream=True) as r, open(zipf, "wb") as f:
+                if r.status_code != 200:
+                    raise UpdateFehler(f"Laden ging nicht (GitHub antwortet mit {r.status_code}).")
+                gesamt, n = info.get("groesse") or 0, 0
+                for b in r.iter_content(1 << 20):
+                    if not b:
+                        continue
+                    f.write(b); h.update(b); n += len(b)
+                    if gesamt:
+                        fortschritt(min(99, n * 100 // gesamt))
+        except requests.RequestException as ex:
+            raise UpdateFehler("Die Verbindung ist beim Laden abgerissen – bitte noch einmal „Nach neuer Version suchen“.") from ex
     if h.hexdigest() != info["sha256"]:
         raise UpdateFehler("Die geladene Datei stimmt nicht mit der Prüfsumme überein — nicht installiert.")
     r = subprocess.run(["ditto", "-x", "-k", str(zipf), str(tmp / "app")], capture_output=True, text=True)

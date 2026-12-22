@@ -15,6 +15,7 @@ from datetime import date
 
 from .entwurf import json_finden
 from .gespraech import WOCHENTAG
+from .vorlagen import ist_luecke
 
 AKTIONEN = ("protokoll_neu", "protokoll_aendern", "mail_neu", "mail_aendern", "chat")
 
@@ -25,6 +26,10 @@ AENDERN = re.compile(r"\b(änder|aender|korrigier|ergänz|ergaenz|füg|fueg|nimm
                      r"freundlicher)", re.I)
 NEU = re.compile(r"\b(erstell|schreib|mach|verfass|entwirf|entwerf|setz\w*\s+auf|bau|leg\w*\s+an)", re.I)
 MAIL = re.compile(r"mail|nachricht an", re.I)
+# Angaben, die zu einem offenen Protokoll gehören: „Bei Thema A ist Herr Weber verantwortlich“, „Frist ist der 19.01.“ (0.1.14, Durchsicht
+# 22.12.: ohne Verb wie „ergänze“ ging so eine Korrektur an den Chat, der Entwurf blieb unverändert)
+FELD = re.compile(r"\b(verantwortlich|zust(ä|ae)ndig|frist|bis\s+(zum|wann)|termin|teilnehmer|thema|aufgabe|mangel|m(ä|ae)ngel|"
+                  r"datum|uhrzeit|titel|r(ü|ue)ckruf|gespr(ä|ae)chspartner|ergebnis|punkt\s+\d)", re.I)
 STARK = re.compile(r"änder|aender|korrigier|ergänz|ergaenz|streich|lösch|loesch|ersetz|\bstatt\b|sondern|kürzer|kuerzer|länger|"
                    r"laenger|förmlicher|foermlicher|freundlicher|füg\w*\s+\w*\s*hinzu|nimm\s.+\s(auf|raus|dazu)", re.I)
 
@@ -33,6 +38,8 @@ def kandidat(text: str, hat_entwurf: bool, hat_mail: bool) -> bool:
     """Lohnt es, die KI zu fragen? Ein Dokument wird genannt, oder es gibt etwas zu ändern und die Nachricht klingt danach."""
     t = str(text or "")
     if DOKUMENT.search(t):
+        return True
+    if hat_entwurf and FELD.search(t) and not t.rstrip().endswith("?"):
         return True
     return bool((hat_entwurf or hat_mail) and AENDERN.search(t))
 
@@ -138,7 +145,7 @@ def blatt_markdown(b: dict, v: dict) -> str:
     """Entwurf im Chat lesbar zeigen (wie das Dokument, das Claude neben dem Gespräch zeigt). Lücken fett."""
     def w(x) -> str:
         x = str(x or "").replace("|", "/").replace("\n", " ").strip()
-        return f"**{x}**" if x.startswith("?") else x
+        return f"**{x}**" if ist_luecke(x) else x
     teile = [f"### {w(b.get('titel'))}"]
     ab = b.get("abschnitte") or {}
     for a in v["abschnitte"]:

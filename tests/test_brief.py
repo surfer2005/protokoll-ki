@@ -26,6 +26,11 @@ def test_bitte_erkennen():
     assert absicht.erkennen("Brief schreiben")["art"] == "brief"
     assert absicht.erkennen("Schreib einen Brief an Herrn Nause wegen des Angebots")["art"] == "brief"
     assert absicht.erkennen("Was ist ein Brief?")["art"] == "chat"
+    # 0.1.14: lange Brief-Bitte mit Inhalt (14 Wörter) ist ein Brief, kein Chat
+    assert absicht.erkennen("Schreib einen Brief an Herrn Muster, dass ich morgen erst wieder zur Arbeit komme")["art"] == "brief"
+    assert absicht.erkennen("Bitte schreib mir einen Brief an die Stadtwerke wegen der Rechnung vom November, die doppelt abgebucht wurde")["art"] == "brief"
+    assert absicht.erkennen("Brief an Frau Muster: Termin am Freitag verschiebt sich auf nächste Woche, gleiche Uhrzeit wie besprochen")["art"] == "brief"
+    assert absicht.erkennen("Ich habe gestern einen Brief bekommen und weiß nicht, wie ich darauf antworten soll, kannst du helfen")["art"] == "chat"
     assert absicht.erkennen("Mail-Notiz erstellen")["art"] == "mailnotiz"
 
 
@@ -69,3 +74,11 @@ def test_brief_im_chatverlauf():
     h = verlauf_html([{"role": "user", "content": "Brief schreiben"},
                       {"role": "assistant", "content": "Hier ist der Brief.", "app": True, "brief": brief.zerlegen(ANTWORT)}], None, None, {})
     assert "briefpdf:1" in h and "Herrn Marcel Nause" in h and "Monitor-Ersatz" in h
+
+
+def test_unterschrift_der_ki_weg():
+    # 0.1.14: „[App]“/„[Dein Name]“/Name unter dem Gruß setzt die App selbst aus Meine Angaben
+    b = brief.zerlegen("An:\n[Herr Muster]\n\nBetreff: Rückkehr\n\nSehr geehrter Herr Muster,\n\nich komme morgen.\n\nMit freundlichen Grüßen\n\n[App]")
+    assert b["text"].endswith("Mit freundlichen Grüßen")
+    assert brief.zerlegen("Betreff: X\n\nHallo,\n\nText.\n\nViele Grüße\n[Dein Name]")["text"].endswith("Viele Grüße")
+    assert brief.zerlegen("Betreff: X\n\nHallo,\n\nText.\n\nViele Grüße")["text"].endswith("Viele Grüße")

@@ -2,7 +2,7 @@
 Farben nur über aussehen.py — hell und dunkel."""
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
+from PySide6.QtWidgets import (QAbstractButton, QBoxLayout, QButtonGroup, QDialog, QDialogButtonBox, QFormLayout, QFrame, QGridLayout,
                                QGroupBox, QHBoxLayout, QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QSizePolicy, QSpinBox,
                                QVBoxLayout, QWidget)
 
@@ -41,6 +41,42 @@ class Schalter(QAbstractButton):
         if self.hasFocus():
             p.setPen(QColor(farbe("primaer"))); p.setBrush(Qt.NoBrush); p.drawRoundedRect(r.adjusted(-1, -1, 1, 1), 12, 12)
         p.end()
+
+
+class Spalten(QWidget):
+    """Teile als Spalten nebeneinander; reicht die Breite dafür nicht, untereinander (0.1.14, Briefpapier — Rückmeldung 22.12.: „rechts nicht
+    so sauber formatiert“, die Karte ragte über den Fensterrand). Die Mindestbreite ist die der breitesten Spalte, nie die Summe — so
+    erzwingt die Reihe nie eine Seite, die breiter als das Fenster ist."""
+
+    def __init__(self, abstand: int = 24, parent=None):
+        super().__init__(parent)
+        self._l = QBoxLayout(QBoxLayout.LeftToRight, self); self._l.setContentsMargins(0, 0, 0, 0); self._l.setSpacing(abstand)
+        self._teile: list[QWidget] = []
+
+    def dazu(self, w: QWidget, dehnen: int = 0) -> QWidget:
+        self._l.addWidget(w, dehnen, Qt.AlignTop); self._teile.append(w)
+        return w
+
+    def nebeneinander(self) -> bool:
+        return self._l.direction() == QBoxLayout.LeftToRight
+
+    def noetig(self) -> int:
+        """Breite, ab der die Spalten nebeneinander passen."""
+        breiten = [max(w.minimumSizeHint().width(), w.minimumWidth()) for w in self._teile if not w.isHidden()]
+        return sum(breiten) + self._l.spacing() * max(0, len(breiten) - 1)
+
+    def minimumSizeHint(self) -> QSize:
+        breit = max((max(w.minimumSizeHint().width(), w.minimumWidth()) for w in self._teile if not w.isHidden()), default=0)
+        return QSize(breit, self._l.minimumSize().height())
+
+    def anordnen(self, breite: int) -> None:
+        richtung = QBoxLayout.LeftToRight if breite >= self.noetig() else QBoxLayout.TopToBottom
+        if richtung != self._l.direction():
+            self._l.setDirection(richtung); self.updateGeometry()
+
+    def resizeEvent(self, e):
+        self.anordnen(e.size().width())
+        super().resizeEvent(e)
 
 
 class Fluss(QLayout):

@@ -12,7 +12,7 @@ import re
 from urllib.parse import quote
 
 from .protokolle import datum_de, namen_vorne
-from .vorlagen import punkte as blatt_punkte
+from .vorlagen import ist_luecke, punkte as blatt_punkte
 
 TOENE = ("foermlich", "kollegial", "kurz")
 TON_NAME = {"foermlich": "Förmlich", "kollegial": "Kollegial", "kurz": "Kurz"}
@@ -27,10 +27,28 @@ def empfaenger_vorschlag(p: dict, verfasser: str = "") -> list[str]:
     """Namen wie in der Namensliste („Nachname, Vorname“)."""
     if p.get("vorlage") == "telefon":
         gp = ((p.get("blatt") or {}).get("abschnitte") or {}).get("gespraech", {}).get("Gesprächspartner", "")
-        return [gp] if gp and not gp.startswith("?") else []
+        return [gp] if gp and not ist_luecke(gp) else []
     if p.get("vorlage") == "begehung":
         return [n for n in p.get("teilnehmer") or [] if n != verfasser]
     return [n for n in p.get("teilnehmer") or [] if n != verfasser]
+
+
+def namen_im_text(text: str, namen: list[str]) -> list[str]:
+    """Welche Namen der Namensliste („Nachname, Vorname“) stehen im Text („Frank Brenner, Paula Probe“, „Herr Brenner“)?
+    Ein Name zählt, wenn der Nachname als Wort vorkommt und — falls ein Vorname eingetragen ist — der Vorname auch bzw. nur dieser
+    Nachname in der Liste steht (sonst wäre „Herr Müller“ bei zwei Müllers geraten)."""
+    t = " " + re.sub(r"[^\wÄÖÜäöüß-]+", " ", str(text or "")).lower() + " "
+    raus = []
+    for n in namen:
+        nach, _, vor = n.partition(", ")
+        nach, vor = nach.strip().lower(), vor.strip().lower()
+        if not nach or f" {nach} " not in t:
+            continue
+        gleich = [x for x in namen if x.split(", ")[0].strip().lower() == nach]
+        if vor and f" {vor} " not in t and len(gleich) > 1:
+            continue
+        raus.append(n)
+    return raus
 
 
 def betreff(p: dict) -> str:
@@ -45,13 +63,17 @@ def textvorschlag(p: dict, vorlage: dict, ton: str, absender: str, firma: str = 
     liste = "\n".join("• " + x for x in pk)
     vor = (absender or "").split(" ")[0] if absender else ""
     if ton == "kurz":
-        return f"{p.get('vorlage_name', 'Protokoll')} „{t}“ vom {d} im Anhang.\n{liste}\nGruß {vor}".rstrip()
+        return f"{p.get('vorlage_name', 'Protokoll')} „{t}“ vom {d} im Anhang.\n" + (f"{liste}\n" if liste else "") + f"Gruß {vor}".rstrip()
+    # ohne Aufgaben/Fristen keine leere Überschrift „Die wichtigsten Punkte:“ (0.1.14, Durchsicht 22.12.)
     if ton == "kollegial":
-        return (f"Hallo zusammen,\n\nanbei {art} „{t}“ vom {d}.\n\nDas Wichtigste:\n{liste}\n\n"
+        return (f"Hallo zusammen,\n\nanbei {art} „{t}“ vom {d}.\n\n" + (f"Das Wichtigste:\n{liste}\n\n" if liste else "") +
                 f"Falls etwas fehlt oder nicht stimmt, gebt mir bitte kurz Bescheid.\n\nViele Grüße\n{vor}")
-    anr = f"Sehr geehrte{'r' if anrede_name.startswith('Herr') else ''} {anrede_name}," if anrede_name else "Sehr geehrte Damen und Herren,"
+    if anrede_name.startswith(("Herr ", "Frau ")):
+        anr = f"Sehr geehrte{'r' if anrede_name.startswith('Herr') else ''} {anrede_name},"
+    else:
+        anr = f"Guten Tag {anrede_name}," if anrede_name else "Sehr geehrte Damen und Herren,"
     gruss = "\n".join(x for x in (absender, firma) if x)
-    return (f"{anr}\n\nanbei erhalten Sie {art} „{t}“ vom {d}.\n\nDie wichtigsten Punkte:\n{liste}\n\n"
+    return (f"{anr}\n\nanbei erhalten Sie {art} „{t}“ vom {d}.\n\n" + (f"Die wichtigsten Punkte:\n{liste}\n\n" if liste else "") +
             "Bitte prüfen Sie Ihre Punkte und melden Sie sich innerhalb einer Woche, falls etwas fehlt oder nicht zutrifft.\n\n"
             f"Mit freundlichen Grüßen\n{gruss}")
 

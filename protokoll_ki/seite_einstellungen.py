@@ -1,10 +1,11 @@
 """Einstellungen mit den Reitern Allgemein · Protokolle · Chat & Stimme · Browser-Zugang (· Ablage aus app.py) (Klick-Dummy „Protokoll KI“)."""
+import html
 import shutil
 import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QRadioButton, QScrollArea, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
@@ -13,7 +14,7 @@ from .ui_gemeinsam import brechbar
 from . import ausgabe, autostart, heimnetz, netzwache
 from .aussehen import farbe, primaer, ton
 from .einstellungen import ORDNER, modelle_verfuegbar
-from .bausteine import QrBild, Schalter
+from .bausteine import QrBild, Schalter, Spalten
 from .seite_protokolle import karte, leise
 
 
@@ -28,6 +29,7 @@ def schalter_zeile(text: str, hinweis: str, an: bool, beim) -> tuple[QWidget, Sc
 
 def rollen(inhalt: QWidget) -> QScrollArea:
     r = QScrollArea(); r.setWidget(inhalt); r.setWidgetResizable(True); r.setFrameShape(QScrollArea.NoFrame)
+    r.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)          # 0.1.14: nichts ragt über den rechten Rand, die Seite bricht um
     return r
 
 
@@ -67,45 +69,57 @@ class EinstellungenSeite(QWidget):
         k, kv = karte("Briefpapier")
         kv.addWidget(leise("Firma, Absenderzeile, Telefon, E-Mail und dein Name (Stempel, Gruß) kommen aus Einstellungen → Allgemein → "
                            "Meine Angaben."))
-        aussen = QHBoxLayout(); felder = QVBoxLayout()
-        h = QHBoxLayout()
-        links = QVBoxLayout(); links.addWidget(leise("Logo (PNG oder JPG – oben rechts)"))
-        self.logo_vorschau = QLabel(); self.logo_vorschau.setFixedHeight(64); links.addWidget(self.logo_vorschau)
-        z = QHBoxLayout(); lw = QPushButton("Logo wählen …"); lw.clicked.connect(self._logo); weg = QPushButton("Entfernen")
-        weg.clicked.connect(lambda: (self._unter("brief", logo=""), self._logo_zeigen())); z.addWidget(lw); z.addWidget(weg); z.addStretch(); links.addLayout(z)
+        kv.addSpacing(4)
+        # 0.1.14 (Rückmeldung 22.12.): Spalten Logo | Farbe | Vorschau, bei schmalem Fenster untereinander; nichts ragt über den Rand
+        reihe = Spalten(28)
+        links = QWidget(); lv = QVBoxLayout(links); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(8)
+        oben = Spalten(28)
+        logo = QWidget(); lo = QVBoxLayout(logo); lo.setContentsMargins(0, 0, 0, 0); lo.setSpacing(8)
+        lo.addWidget(leise("Logo (PNG oder JPG – steht oben rechts)"))
+        feld = QFrame(); feld.setObjectName("logofeld"); feld.setFixedHeight(64)
+        fl = QHBoxLayout(feld); fl.setContentsMargins(12, 4, 12, 4)
+        self.logo_vorschau = QLabel(); self.logo_vorschau.setAlignment(Qt.AlignVCenter | Qt.AlignLeft); fl.addWidget(self.logo_vorschau, 1)
+        lo.addWidget(feld)
+        z = QHBoxLayout(); z.setSpacing(8); lw = QPushButton("Logo wählen …"); lw.clicked.connect(self._logo); weg = QPushButton("Entfernen")
+        weg.clicked.connect(lambda: (self._unter("brief", logo=""), self._logo_zeigen())); z.addWidget(lw); z.addWidget(weg); z.addStretch(); lo.addLayout(z)
         self.logo_text = QLineEdit(b.get("logo_text", "")); self.logo_text.setPlaceholderText("Text statt Logo, z. B. ein Kürzel")
         self.logo_text.editingFinished.connect(lambda: (self._unter("brief", logo_text=self.logo_text.text().strip()), self._logo_zeigen()))
-        links.addWidget(self.logo_text)
-        rechts = QVBoxLayout()
-        rechts.addWidget(leise("Farbe der Tabellenköpfe"))
-        fz = QHBoxLayout(); self.farb_knoepfe = {}
+        lo.addWidget(self.logo_text)
+        oben.dazu(logo, 1)
+        farben = QWidget(); fv = QVBoxLayout(farben); fv.setContentsMargins(0, 0, 0, 0); fv.setSpacing(8)
+        fv.addWidget(leise("Farbe der Tabellenköpfe"))
+        fz = QHBoxLayout(); fz.setSpacing(10); self.farb_knoepfe = {}
         for c in ausgabe.FARBEN:
-            kn = QToolButton(); kn.setFixedSize(28, 28); kn.setCheckable(True); kn.setToolTip(f"Farbe {c}")
-            kn.setStyleSheet(f"QToolButton {{ background:{c}; border-radius:14px; border:2px solid transparent; }} QToolButton:checked {{ border:3px solid {farbe('text')}; }}")
+            kn = QToolButton(); kn.setFixedSize(28, 28); kn.setCheckable(True); kn.setToolTip(f"Farbe {c}"); kn.setCursor(Qt.PointingHandCursor)
+            kn.setProperty("farbpunkt", True); kn.setStyleSheet(f"QToolButton {{ background:{c}; }}")
             kn.clicked.connect(lambda _=False, c=c: self._farbe(c)); fz.addWidget(kn); self.farb_knoepfe[c] = kn
-        fz.addStretch(); rechts.addLayout(fz); rechts.addStretch()
-        h.addLayout(links, 1); h.addSpacing(20); h.addLayout(rechts, 1); felder.addLayout(h)
-        felder.addWidget(QLabel("Fußzeile (jede Zeile eine Zeile im Dokument)"))
-        self.fuss = QPlainTextEdit(b.get("fuss", "")); self.fuss.setMaximumHeight(80)
+        fz.addStretch(); fv.addLayout(fz)
+        oben.dazu(farben, 0)
+        lv.addWidget(oben); lv.addSpacing(4)
+        lv.addWidget(leise("Fußzeile (jede Zeile eine Zeile im Dokument)"))
+        self.fuss = QPlainTextEdit(b.get("fuss", "")); self.fuss.setFixedHeight(76)
         self.fuss.textChanged.connect(lambda: (self._unter("brief", fuss=self.fuss.toPlainText()), self.papier_vorschau.neu()))
-        felder.addWidget(self.fuss)
-        zi = QHBoxLayout(); zi.addWidget(QLabel("Telefon/E-Mail im Brief stehen"))
+        lv.addWidget(self.fuss)
+        lv.addWidget(leise("Telefon und E-Mail im Brief stehen"))
         self.infos_seite = QComboBox(); self.infos_seite.addItem("rechts neben der Anschrift (DIN 5008)", "rechts")
         self.infos_seite.addItem("links unter der Anschrift", "links")
+        self.infos_seite.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.infos_seite.setMinimumContentsLength(18)
         self.infos_seite.setCurrentIndex(1 if b.get("infos_seite") == "links" else 0)
         self.infos_seite.activated.connect(lambda _i: (self._unter("brief", infos_seite=self.infos_seite.currentData()), self.papier_vorschau.neu()))
-        zi.addWidget(self.infos_seite); zi.addStretch(); felder.addLayout(zi); felder.addStretch()
-        # Vorschau (0.1.13): kleine A4-Seite mit einem Beispielbrief — zeigt sofort, was eingestellt ist
+        lv.addWidget(self.infos_seite); lv.addStretch()
+        reihe.dazu(links, 1)
+        # Vorschau: kleines, scharfes Bild der ersten Seite; Klick öffnet sie groß (0.1.14)
         from .briefvorschau import BEISPIEL, BriefVorschau
         from .werkbank import brief_aus
 
         def _vorschau_holen():
             from .meine_angaben import angaben, anzeigename
             return BEISPIEL, brief_aus(self.cfg), anzeigename(angaben(self.cfg))
-        self.papier_vorschau = BriefVorschau(_vorschau_holen, 260)
-        rv = QVBoxLayout(); rv.addWidget(leise("Vorschau")); rv.addWidget(self.papier_vorschau); rv.addStretch()
-        aussen.addLayout(felder, 1); aussen.addSpacing(16); aussen.addLayout(rv)
-        kv.addLayout(aussen)
+        rechts = QWidget(); rv = QVBoxLayout(rechts); rv.setContentsMargins(0, 0, 0, 0); rv.setSpacing(8)
+        rv.addWidget(leise("Vorschau"))
+        self.papier_vorschau = BriefVorschau(_vorschau_holen, 180); rv.addWidget(self.papier_vorschau); rv.addStretch()
+        reihe.dazu(rechts, 0)
+        kv.addWidget(reihe)
         v.addWidget(k)
         s = {"ort": "lokal", "pfad": ausgabe.ORTE["lokal"][1], "pdf": True, "docx": True, **(self.cfg.get("speichern") or {})}
         k, kv = karte("Speichern")
@@ -127,6 +141,7 @@ class EinstellungenSeite(QWidget):
         z = QHBoxLayout(); z.addWidget(QLabel("E-Mail öffnen in")); self.mailprog = QComboBox()
         for key, n in (("auto", "Automatisch (Outlook, wenn installiert, sonst Apple Mail)"), ("mail", "Apple Mail"), ("outlook", "Microsoft Outlook")):
             self.mailprog.addItem(n, key)
+        self.mailprog.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.mailprog.setMinimumContentsLength(18)
         self.mailprog.setCurrentIndex(max(0, self.mailprog.findData(self.cfg.get("mail_programm", "auto"))))
         self.mailprog.activated.connect(lambda _i: self._setzen(mail_programm=self.mailprog.currentData()))
         z.addWidget(self.mailprog, 1); kv.addLayout(z)
@@ -148,10 +163,15 @@ class EinstellungenSeite(QWidget):
         from PySide6.QtGui import QPixmap
         b = self.cfg.get("brief") or {}
         if b.get("logo") and Path(b["logo"]).is_file():
-            self.logo_vorschau.setPixmap(QPixmap(b["logo"]).scaledToHeight(60, Qt.SmoothTransformation))
+            d = self.logo_vorschau.devicePixelRatioF() or 1.0
+            pm = QPixmap(b["logo"]).scaledToHeight(int(48 * d), Qt.SmoothTransformation); pm.setDevicePixelRatio(d)
+            self.logo_vorschau.setPixmap(pm)
+        elif b.get("logo_text"):
+            # Das Feld ist weiß wie das Papier — Farben deshalb fest (wie im gedruckten Brief), nicht nach Hell/Dunkel
+            self.logo_vorschau.setText(f"<b style='font-size:22px;color:{b.get('farbe') or ausgabe.FARBEN[0]}'>{html.escape(b['logo_text'])}</b>"
+                                       f"&nbsp;&nbsp;<span style='color:#57625A;font-size:12px'>Text statt Logo</span>")
         else:
-            self.logo_vorschau.setText(f"<b style='font-size:22px;color:{b.get('farbe') or ausgabe.FARBEN[0]}'>{b.get('logo_text') or ''}</b> "
-                                       f"<span style='color:{farbe('leise')}'>Platzhalter</span>")
+            self.logo_vorschau.setText("<span style='color:#57625A'>Noch kein Logo – oben rechts bleibt frei</span>")
         if hasattr(self, "papier_vorschau"):
             self.papier_vorschau.neu()
 
@@ -189,13 +209,13 @@ class EinstellungenSeite(QWidget):
         b = QPushButton("Freigabe „Bildschirm- und Systemaudioaufnahme“ öffnen …"); b.clicked.connect(self._freigabe_ton); kv.addWidget(b, 0, Qt.AlignLeft)
         v.addWidget(k)
         k, kv = karte("Vorlesen")
-        kv.addWidget(QLabel("Stimme: Männerstimme (Qwen3-TTS) – fest, wie in KAI KI"))
+        kv.addWidget(QLabel("Stimme: feste Männerstimme (Qwen3-TTS)"))
         # 0.1.9 (Peter 19.12.: „ich sehe gar nichts von einer aufgenommenen Stimme“): sichtbar machen, woher die Stimme kommt
         from . import sprecher_qwen
         da = sprecher_qwen.mitgeliefert() is not None
-        kv.addWidget(leise("Stimmprobe: " + ("mitgeliefert ✓ – dieselbe Aufnahme wie auf dem Mac mini (KAI-Videos), deshalb klingt die Stimme "
-                                              "immer gleich. Der „Stimmentwurf“ wird dafür nicht gebraucht." if da else
-                                              "fehlt in dieser Fassung – die App erzeugt die Stimme mit dem Stimmentwurf.")))
+        # 0.1.14 (Durchsicht 22.12.): für Kolleginnen ohne Vorwissen — kein „Mac mini“, „KAI-Videos“ oder „Stimmentwurf“ mehr
+        kv.addWidget(leise("Stimmprobe: " + ("liegt der App bei ✓ – die Stimme klingt deshalb immer gleich." if da else
+                                              "fehlt in dieser Fassung – dann wird die Stimme beim ersten Vorlesen erzeugt (dauert etwas).")))
         zz, self.stimme_sch, _ = schalter_zeile("Stimme geladen halten", "An: die Stimme bleibt geladen, der erste Satz kommt sofort. Aus: sie lädt beim "
                                                 "ersten Vorlesen (dauert etwas) und gibt den Speicher 15 Minuten danach frei.", self.cfg.get("vorlesen_vorladen") is True,
                                                 lambda an: self._setzen(vorlesen_vorladen=an))

@@ -50,14 +50,14 @@ jobs:
             --hidden-import email.mime.application --hidden-import email.mime.multipart --hidden-import email.mime.text \
             --add-data "tests:tests" --collect-all pytest --collect-all _pytest --collect-all pluggy --collect-all iniconfig --collect-all packaging start.py
           # python-docx sucht seine Vorlagen über „docx/parts/../templates“ — ohne den Ordner docx/parts im Bündel scheiterte JEDE
-          # Word-Datei mit Kopfzeile (Peter 21.12.: Freigeben schrieb nur die PDF, je Klick eine neue Kopie). Hier hart geprüft:
+          # Word-Datei mit Kopfzeile (21.12.: Freigeben schrieb nur die PDF, je Klick eine neue Kopie). Hier hart geprüft:
           test -f "dist/Protokoll KI.app/Contents/Resources/docx/parts/__init__.py" || test -f "dist/Protokoll KI.app/Contents/Frameworks/docx/parts/__init__.py"
           # Ohne diese Beschreibungen beendet macOS die App beim ersten Zugriff (Mikrofon) bzw. verweigert Mail/Outlook (AppleScript)
           P="dist/Protokoll KI.app/Contents/Info.plist"
           plutil -insert NSMicrophoneUsageDescription -string "Protokoll KI nimmt Besprechungen und Diktat auf und schreibt sie auf diesem Mac ab (Whisper). Der Ton wird danach gelöscht." "$P"
           plutil -insert NSAppleEventsUsageDescription -string "Protokoll KI öffnet fertige Mails mit Anhang in Apple Mail bzw. Outlook – gesendet wird nur, wenn Sie dort auf Senden drücken." "$P"
           # Ordner-Zugriff: ohne diese Texte fragt macOS bei Dokumente/Downloads/Schreibtisch/Netzlaufwerk nicht nach, sondern verweigert
-          # (Peter 21.12.: Freigeben schrieb keine Datei, „Duplikat löschen“ ohne Erlaubnis). Deutsch als Sprache der App → Systemtexte deutsch.
+          # (21.12.: Freigeben schrieb keine Datei, „Duplikat löschen“ ohne Erlaubnis). Deutsch als Sprache der App → Systemtexte deutsch.
           for K in NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSDesktopFolderUsageDescription NSNetworkVolumesUsageDescription NSRemovableVolumesUsageDescription; do
             plutil -insert $K -string "Protokoll KI speichert Protokolle (PDF und Word) im gewählten Speicherort und legt Dateien aus Ihren Eingangsordnern ab bzw. in den Papierkorb." "$P"
           done

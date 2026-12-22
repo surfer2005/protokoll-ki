@@ -29,6 +29,13 @@ def alle(app, f, ordner: Path) -> list[Path]:
             if key == "einstellungen":
                 for i in range(f.einst.reiter.count()):
                     f.einst.reiter.setCurrentIndex(i); foto(f"{modus}-einstellungen-{i}")
+                # 0.1.14: Briefpapier-Vorschau groß (Klick aufs Vorschaubild)
+                try:
+                    f.einst.reiter.setCurrentIndex(1); _warten(app); f.einst.papier_vorschau.zeichnen()
+                    g = f.einst.papier_vorschau.gross_oeffnen(modal=False); _warten(app, 1.2)
+                    p = ordner / f"{modus}-briefpapier-gross.png"; g.grab().save(str(p)); raus.append(p); g.close()
+                except Exception:  # noqa: BLE001
+                    pass
             if key == "chat" and f.chat.aufnahme_bauen is not None:
                 try:
                     f.chat.aufnahme_karte.show(); foto(f"{modus}-chat-aufnahme"); f.chat.aufnahme_karte.hide()

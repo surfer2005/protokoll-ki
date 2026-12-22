@@ -235,6 +235,28 @@ def frei(pfad: Path) -> Path:
     raise OSError("Kein freier Dateiname")
 
 
+def heic_als_jpg(quelle: Path, ziel: Path) -> Path:
+    """iPhone-Foto (HEIC) → JPEG, das reportlab, Word und Pillow lesen können (0.1.14, Durchsicht 22.12.: HEIC-Fotos fehlten im
+    Protokoll still). Erst pillow_heif (falls da), sonst am Mac das Bordwerkzeug „sips“. Wirft OSError, wenn beides nicht geht."""
+    quelle, ziel = Path(quelle), Path(ziel)
+    try:
+        import pillow_heif
+        from PIL import Image
+        pillow_heif.register_heif_opener()
+        with Image.open(quelle) as im:
+            im.convert("RGB").save(ziel, "JPEG", quality=88)
+        return ziel
+    except Exception:  # noqa: BLE001
+        pass
+    import subprocess
+    import sys
+    if sys.platform == "darwin":
+        r = subprocess.run(["sips", "-s", "format", "jpeg", str(quelle), "--out", str(ziel)], capture_output=True, timeout=60)
+        if r.returncode == 0 and ziel.is_file():
+            return ziel
+    raise OSError(f"„{quelle.name}“ (HEIC) lässt sich auf diesem Rechner nicht umwandeln.")
+
+
 def bild_als_pdf(quelle: Path, ziel: Path) -> None:
     from PIL import Image
     try:
@@ -242,6 +264,16 @@ def bild_als_pdf(quelle: Path, ziel: Path) -> None:
         pillow_heif.register_heif_opener()
     except Exception:  # noqa: BLE001
         pass
+    if Path(quelle).suffix.lower() == ".heic":
+        try:
+            import pillow_heif  # noqa: F401,F811
+        except Exception:  # noqa: BLE001 — ohne pillow_heif liest Pillow kein HEIC: erst umwandeln (Mac: sips)
+            import tempfile
+            jpg = Path(tempfile.mkdtemp()) / (Path(quelle).stem + ".jpg")
+            try:
+                return bild_als_pdf(heic_als_jpg(quelle, jpg), ziel)
+            finally:
+                jpg.unlink(missing_ok=True)
     with Image.open(quelle) as im:
         seiten = []                                   # mehrseitige TIFF (Scanner, Fax): alle Seiten ins PDF, höchstens 200
         try:

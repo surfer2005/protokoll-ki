@@ -57,8 +57,8 @@ class ScanSeite(QWidget):
             f"<b>1.</b> QR-Code mit der Handy-Kamera scannen – öffnet <code>{brechbar(adr)}</code> (Handy im selben WLAN wie der Mac)<br><br>"
             f"<b>2.</b> {'Einmal anmelden (Benutzer und Kennwort).' if anm else 'Ohne Anmeldung – geht sofort los.'} Am iPhone vorher das "
             "Zertifikats-Profil installieren (Einstellungen → Browser-Zugang → QR-Profil).<br><br>"
-            "<b>3.</b> Blatt hinlegen, Seite für Seite aufnehmen. Die Seite findet die Kanten und zieht das Blatt gerade – wie der "
-            "Beleg-Scanner in KAI. Ohne HTTPS (oder ohne Zertifikat am Handy) „Foto mit der Kamera-App“ nehmen.<br><br><b>4.</b> „Fertig – "
+            "<b>3.</b> Blatt hinlegen, Seite für Seite aufnehmen. Die Seite findet die Kanten und zieht das Blatt gerade. "
+            "Ohne HTTPS (oder ohne Zertifikat am Handy) „Foto mit der Kamera-App“ nehmen.<br><br><b>4.</b> „Fertig – "
             f"senden“: alle Seiten werden <b>ein</b> PDF und kommen in den Eingang „Handy-Scans“ (<code>{brechbar(self._eingang_pfad())}</code>) – von "
             "dort wie jede andere Datei: Vorschlag unter Ablage oder automatisch.")
 
@@ -108,7 +108,7 @@ class VorlagenSeite(QWidget):
             self.tab.item(i, 0).setData(Qt.UserRole, vo["id"])
             self.tab.setItem(i, 1, QTableWidgetItem(vo.get("beschreibung") or " · ".join(a["titel"] for a in vo["abschnitte"])))
             if vo.get("eigen"):
-                b = QPushButton("Löschen"); b.clicked.connect(lambda _=False, vid=vo["id"]: (self.wb.vorlagen.loeschen(vid), self.zeichnen()))
+                b = QPushButton("Löschen"); b.clicked.connect(lambda _=False, vid=vo["id"], n=vo["name"]: self._loeschen(vid, n))
                 self.tab.setCellWidget(i, 2, b)
             else:
                 self.tab.setItem(i, 2, QTableWidgetItem("eingebaut"))
@@ -123,14 +123,20 @@ class VorlagenSeite(QWidget):
                        "Pflichtspalten mit „| pflicht: …“."))
         f.addRow(txt)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); bb.accepted.connect(d.accept); bb.rejected.connect(d.reject); f.addRow(bb)
-        if d.exec() != QDialog.Accepted:
-            return
-        try:
-            self.wb.vorlagen.speichern({"name": name.text(), "erkennung": [x.strip() for x in stich.text().split(",") if x.strip()],
-                                        "abschnitte": abschnitte_aus_text(txt.toPlainText())})
-        except VorlagenFehler as ex:
-            QMessageBox.warning(self, "Vorlage", str(ex)); return
+        while True:            # bei einem Fehler bleibt das Fenster mit allem Eingetippten offen (0.1.14, Durchsicht 22.12.)
+            if d.exec() != QDialog.Accepted:
+                return
+            try:
+                self.wb.vorlagen.speichern({"name": name.text(), "erkennung": [x.strip() for x in stich.text().split(",") if x.strip()],
+                                            "abschnitte": abschnitte_aus_text(txt.toPlainText())})
+                break
+            except VorlagenFehler as ex:
+                QMessageBox.warning(self, "Vorlage", str(ex))
         self.zeichnen()
+
+    def _loeschen(self, vid: str, name: str):
+        if QMessageBox.question(self, "Vorlage", f"Eigene Vorlage „{name}“ löschen?") == QMessageBox.Yes:
+            self.wb.vorlagen.loeschen(vid); self.zeichnen()
 
     def export(self):
         r = self.tab.currentRow()
@@ -166,6 +172,8 @@ def abschnitte_aus_text(text: str) -> list[dict]:
         if len(teile) < 2:
             raise VorlagenFehler(f"Zeile „{z}“: bitte „Titel: Art“.")
         titel, art = teile[0], teile[1].lower()
+        if art not in ("felder", "tabelle", "text", "liste", "unterschrift"):
+            raise VorlagenFehler(f"Zeile „{z.strip()}“: „{teile[1]}“ ist keine Art – erlaubt sind felder, tabelle, text, liste, unterschrift.")
         a = {"titel": titel, "art": art}
         liste = [x.strip() for x in ":".join(teile[2:]).split(",") if x.strip()]
         if art == "tabelle":

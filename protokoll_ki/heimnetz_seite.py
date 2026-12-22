@@ -248,7 +248,7 @@ __NAVCSS__
   // ---------- Anmelden ----------
   function zeigeAnmelden() {
     $('#chat').hidden = true; $('#anmelden').hidden = false
-    $('#login-unter').textContent = 'Chat im Heimnetz · rechnet auf ' + (stand ? stand.rechner : 'dem Mac')
+    $('#login-unter').textContent = 'Protokoll KI · rechnet auf ' + (stand ? stand.rechner : 'dem Mac')
     setTimeout(function () { $('#zugang').focus() }, 0)
   }
   $('#login-form').addEventListener('submit', function (e) {
@@ -850,7 +850,7 @@ function aufAufhoeren(){if(!A)return;A.laeuft=false;clearInterval(A.takt);clearI
 function abwarten(id){api('/api/aufnahme/'+id).then(function(d){
   if(d.stand==='fertig'){var t=$('text');t.value=(t.value.trim()?t.value.trim()+'\n\n':'')+(d.text||'').trim();A=null;aufKnoepfe();$('aufzeit').textContent=''
    aufHinweis('Abschrift fertig ('+zeit(d.sekunden)+') – sie steht unten in den Notizen. Jetzt Titel und Teilnehmer ergänzen und „Entwurf erstellen“.');api('/api/aufnahme/'+id).catch(function(){});return}
-  if(d.stand==='fehler'){A=null;aufKnoepfe();$('aufzeit').textContent='';aufHinweis(d.fehler+' Der Ton liegt noch auf dem Mac – dort unter Protokolle „Abschrift nachholen“.',true);return}
+  if(d.stand==='fehler'){A=null;aufKnoepfe();$('aufzeit').textContent='';aufHinweis(d.fehler+' Der Ton liegt noch auf dem Mac – dort im Chat „Abschrift nachholen“.',true);return}
   aufHinweis((d.info||'Der Mac schreibt ab …')+' ('+zeit(d.sekunden)+' Ton) – die Seite kann offen bleiben.');setTimeout(function(){abwarten(id)},3000)})
  .catch(function(e){aufHinweis('Stand nicht abrufbar ('+e.message+') – erneuter Versuch …',true);setTimeout(function(){abwarten(id)},5000)})}
 $('aufstart').onclick=function(){aufStarten(false)};$('aufpc').onclick=function(){aufStarten(true)}

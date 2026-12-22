@@ -38,6 +38,25 @@ def datum_de(iso: str) -> str:
     return f"{m.group(3)}.{m.group(2)}.{m.group(1)}" if m else str(iso or "")
 
 
+def datum_aus_blatt(blatt: dict) -> str | None:
+    """Datum aus dem Blatt („Datum“ bzw. „Datum / Uhrzeit“ als TT.MM.JJJJ) → ISO, sonst None. 0.1.14 (Durchsicht 22.12.): im Chat
+    entsteht ein Protokoll mit dem heutigen Datum; nennt die Besprechung ein anderes (oder wird es im Blatt korrigiert), folgen
+    Dateiname, Betreff und Versandtext jetzt dem Datum im Blatt — vorher stand dort weiter der Tag des Erstellens."""
+    for w in ((blatt or {}).get("abschnitte") or {}).values():
+        if not isinstance(w, dict):
+            continue
+        for k, x in w.items():
+            if k.split(" ")[0] != "Datum":
+                continue
+            m = re.search(r"\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b", str(x or ""))
+            if m:
+                try:
+                    return datetime(int(m.group(3)), int(m.group(2)), int(m.group(1))).date().isoformat()
+                except ValueError:
+                    return None
+    return None
+
+
 class Protokolle:
     def __init__(self, ordner: Path):
         self.ordner = Path(ordner)
@@ -64,6 +83,7 @@ class Protokolle:
         jetzt = jetzt or datetime.now()
         b = normalisieren(blatt or {"titel": titel}, vorlage)
         b["titel"] = titel or b.get("titel") or vorlage["name"]
+        datum = datum_aus_blatt(b) or datum
         p = {"id": secrets.token_hex(6), "vorlage": vorlage["id"], "vorlage_name": vorlage["name"], "titel": b["titel"],
              "datum": datum, "stand": "entwurf", "blatt": b, "besitzer": besitzer, "teilnehmer": list(teilnehmer or []),
              "art_ort": art_ort, "abschrift": abschrift, "angelegt": jetzt.isoformat(timespec="seconds"),
@@ -111,6 +131,8 @@ class Protokolle:
                     p[k] = v
             if "titel" in felder:
                 p["blatt"]["titel"] = felder["titel"]
+            if "blatt" in felder and "datum" not in felder:
+                p["datum"] = datum_aus_blatt(p["blatt"]) or p.get("datum", "")
             p["geaendert"] = datetime.now().isoformat(timespec="seconds")
             self._schreiben(p)
             return p

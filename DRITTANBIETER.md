@@ -15,6 +15,7 @@ und in der fertigen App unter `Protokoll KI.app/Contents/Resources/LIZENZEN/`.
 | Pillow | 11.0.0 | MIT-CMU (HPND) |
 | reportlab | 4.2.5 | BSD |
 | python-docx | 1.1.2 | MIT |
+| cryptography | 44.0.0 | Apache-2.0 oder BSD-3-Clause (wahlweise) |
 | openpyxl | 3.1.5 | MIT |
 | xlrd (altes Excel .xls) | 2.0.1 | BSD-3-Clause |
 | olefile (Outlook .msg, PowerPoint .ppt) | 0.47 | BSD-2-Clause |

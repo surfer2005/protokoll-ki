@@ -2,6 +2,7 @@
 Entwurf schreiben (Modell), Lücken füllen, Freigeben (Stempel, PDF/Word in den Speicherort), Versand vorbereiten, Handy-Scans
 ablegen. Kein Qt hier; das Modell kommt über `engine_holen()` (startet es bei Bedarf)."""
 import json
+import re
 import secrets
 from datetime import date, datetime
 from pathlib import Path
@@ -10,7 +11,7 @@ from . import ausgabe, entwurf, versand
 from .ablage_dienst import Zustand, neuer_eingang, pfad_aufloesen
 from .namensliste import Namensliste
 from .protokolle import Protokolle, datum_de, namen_vorne
-from .vorlagen import LUECKE, GesperrtFehler, Vorlagen, luecken
+from .vorlagen import LUECKE, GesperrtFehler, Vorlagen, ist_luecke, luecken
 
 HANDY_EINGANG = "Handy-Scans"
 
@@ -65,7 +66,7 @@ class Werkbank:
                                     {"role": "user", "content": entwurf.nachricht(text)}], max_tokens=3500, temperatur=0.1,
                                    beim_schreiben=beim_schreiben)
         b = entwurf.blatt_aus_antwort(antwort, v, rahmen)
-        return self.protokolle.neu(v, titel or (b["titel"] if not b["titel"].startswith("?") else v["name"]), datum, b, besitzer,
+        return self.protokolle.neu(v, titel or (b["titel"] if not ist_luecke(b["titel"]) else v["name"]), datum, b, besitzer,
                                    teilnehmer, art_ort, text)
 
     def ki_aendern(self, pid: str, anweisung: str, beim_schreiben=lambda t: True) -> dict:
@@ -88,7 +89,7 @@ class Werkbank:
         if not entwurf.json_finden(antwort):
             raise ValueError("Die KI hat keine lesbare Fassung geliefert – der Entwurf ist unverändert.")
         b = dokument_ki.fotos_behalten(p["blatt"], entwurf.blatt_aus_antwort(antwort, v, {}))
-        if b["titel"].startswith("?") and not p["blatt"].get("titel", "").startswith("?"):
+        if ist_luecke(b["titel"]) and not ist_luecke(p["blatt"].get("titel", "")):
             b["titel"] = p["blatt"]["titel"]
         return self.protokolle.aendern(pid, blatt=b, titel=b["titel"])
 
@@ -145,11 +146,25 @@ class Werkbank:
         cfg = self.cfg_holen()
         v = self.vorlagen.holen(p["vorlage"])
         ich = cfg.get("verfasser_namensliste") or ""
-        an = versand.empfaenger_vorschlag(p, ich)
+        kontakte = self.namen.kontakte()
+        an = []
+        for n in versand.empfaenger_vorschlag(p, ich):      # „Frank Brenner“ (Gesprächspartner) → „Brenner, Frank“ der Namensliste
+            an += [n] if n in kontakte else (versand.namen_im_text(n, list(kontakte)) or [n])
+        an = list(dict.fromkeys(an))
+        if not an:
+            # Im Chat entstandene Protokolle kennen keine angehakten Teilnehmer — dann die Namen aus dem Blatt (Teilnehmer bzw.
+            # Gesprächspartner) in der Namensliste suchen (0.1.14, Durchsicht 22.12.: sonst war im Versand nie jemand vorgewählt)
+            felder = " ".join(str(x) for w in ((p.get("blatt") or {}).get("abschnitte") or {}).values() if isinstance(w, dict)
+                              for k, x in w.items() if k in ("Teilnehmer", "Gesprächspartner"))
+            an = [n for n in versand.namen_im_text(felder, list(kontakte)) if n != ich]
         anrede = ""
         if p["vorlage"] == "telefon" and an:
+            # Anrede nur, wenn sie im Blatt steht („Herr Brenner“, „Frau Kaiser“) — vorher immer „Herr“, auch bei einer Frau
+            # (0.1.14, Durchsicht 22.12.); sonst neutral „Guten Tag Vorname Nachname“
+            gp = str(((p.get("blatt") or {}).get("abschnitte") or {}).get("gespraech", {}).get("Gesprächspartner", ""))
             nach = an[0].split(", ")[0] if ", " in an[0] else an[0].split(" ")[-1]
-            anrede = f"Herr {nach}" if cfg.get("anrede_gp") != "frau" else f"Frau {nach}"
+            m = re.search(r"\b(Herr|Herrn|Frau)\b", gp)
+            anrede = (("Herr" if m.group(1).startswith("Herr") else "Frau") + f" {nach}") if m else namen_vorne(an[0])
         return {"an": an, "betreff": versand.betreff(p),
                 "text": versand.textvorschlag(p, v, ton, self.verfasser(), brief_aus(cfg).get("firma", ""), anrede if ton == "foermlich" else ""),
                 "anhaenge": [x for k, x in (p.get("dateien") or {}).items() if k in (("pdf", "docx") if weg == "mail" else ("pdf",))]}

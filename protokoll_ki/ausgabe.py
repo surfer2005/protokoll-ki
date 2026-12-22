@@ -53,6 +53,32 @@ def ziel_ordner(pfad: str) -> Path:
     return p
 
 
+def fuss_umbrechen(text: str, breite_pt: float, schrift: str = "Helvetica", groesse: float = 7.5) -> list[str]:
+    """Fußzeile → Zeilen, die in die Breite passen (an Wortgrenzen umbrochen). 0.1.14 (Durchsicht 22.12.): vorher wurde eine lange Zeile
+    (Bank, Handelsregister, USt-IdNr. …) nach 150 Zeichen abgeschnitten und lief in „Seite x von y“ hinein."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+    raus = []
+    for zeile in str(text or "").splitlines():
+        zeile = zeile.strip()
+        if not zeile:
+            continue
+        aktuell = ""
+        for wort in zeile.split(" "):
+            probe = f"{aktuell} {wort}".strip()
+            if aktuell and stringWidth(probe, schrift, groesse) > breite_pt:
+                raus.append(aktuell); aktuell = wort
+            else:
+                aktuell = probe
+            while stringWidth(aktuell, schrift, groesse) > breite_pt and len(aktuell) > 1:     # ein einzelnes überlanges Wort
+                n = len(aktuell)
+                while n > 1 and stringWidth(aktuell[:n], schrift, groesse) > breite_pt:
+                    n -= 1
+                raus.append(aktuell[:n]); aktuell = aktuell[n:]
+        if aktuell:
+            raus.append(aktuell)
+    return raus
+
+
 def _frei(p: Path) -> Path:
     from .ablage import frei
     return frei(p)
@@ -113,7 +139,7 @@ def pdf_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
             return Paragraph(f'<font backColor="#FFF3B0">{esc(t)}</font>', norm)
         return Paragraph(esc(t), norm)
 
-    fuss_zeilen = [z for z in str(brief["fuss"] or "").splitlines() if z.strip()]
+    fuss_zeilen = fuss_umbrechen(brief["fuss"], A4[0] - 40 * mm)
 
     from reportlab.pdfgen import canvas as rl_canvas
 
@@ -136,8 +162,8 @@ def pdf_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
                 self.setFont("Helvetica", 7.5); self.setFillColor(colors.HexColor("#555555"))
                 y = 12 * mm
                 for z in reversed(fuss_zeilen):
-                    self.drawString(20 * mm, y, z[:150]); y += 3.4 * mm
-                self.drawRightString(A4[0] - 20 * mm, 12 * mm, f"Seite {self._pageNumber} von {n}")
+                    self.drawString(20 * mm, y, z); y += 3.4 * mm
+                self.drawRightString(A4[0] - 20 * mm, y + (0.6 * mm if fuss_zeilen else 0), f"Seite {self._pageNumber} von {n}")
                 self.restoreState()
                 super().showPage()
             super().save()
@@ -197,8 +223,10 @@ def pdf_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
                                 bilder.append([im, Paragraph(f"Foto zu Nr. {z.get('Nr.') or i}", klein)])
                             except Exception:  # noqa: BLE001
                                 pass
-                for b in bilder:
-                    teile.append(Spacer(1, 2 * mm)); teile.append(Table([b], colWidths=[None, None]))
+                for b in bilder:                         # Foto links, Beschriftung direkt daneben unten (nicht quer über die Seite)
+                    teile.append(Spacer(1, 2 * mm))
+                    teile.append(Table([b], colWidths=[b[0].drawWidth + 4 * mm, 60 * mm], hAlign="LEFT",
+                                       style=[("VALIGN", (0, 0), (-1, -1), "BOTTOM"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
         elif a["art"] == "liste":
             if w:
                 for x in w:
@@ -218,7 +246,7 @@ def pdf_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
 
     ziel = Path(ziel)
     doc = SimpleDocTemplate(str(ziel), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm, topMargin=18 * mm,
-                            bottomMargin=(22 + 3.4 * max(0, len(fuss_zeilen) - 1)) * mm, title=str(p.get("titel", "")),
+                            bottomMargin=(22 + 3.4 * len(fuss_zeilen)) * mm, title=str(p.get("titel", "")),
                             author=str(brief.get("firma") or ""), creator="Protokoll KI")
     doc.build(inhalt, canvasmaker=Nummeriert)
     return ziel
@@ -235,6 +263,7 @@ def docx_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
     farbe = (brief["farbe"] or FARBEN[0]).lstrip("#")
     d = Document()
     for s in d.sections:
+        s.page_width, s.page_height = Mm(210), Mm(297)        # A4 wie das PDF (0.1.14, Durchsicht 22.12.: Vorlage von Word = US-Letter)
         s.left_margin = s.right_margin = Mm(20); s.top_margin = Mm(18); s.bottom_margin = Mm(20)
     stil = d.styles["Normal"]; stil.font.name = "Helvetica"; stil.font.size = Pt(9.5)
 
@@ -280,12 +309,23 @@ def docx_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
     for a in v["abschnitte"]:
         w = p["blatt"]["abschnitte"].get(a["id"])
         hp = d.add_paragraph(); hr = hp.add_run(a["titel"]); hr.bold = True; hr.font.size = Pt(10.5)
+        hp.paragraph_format.space_before = Pt(10)                 # Abstand zur Tabelle darüber (klebte sonst daran)
         hr.font.color.rgb = RGBColor.from_string(farbe.upper())
         if a["art"] in ("felder", "tabelle"):
             kopfz, zeilen = zeilen_fuer(a, w)
             if not zeilen:
                 d.add_paragraph("–"); continue
             tab = d.add_table(rows=1 + len(zeilen), cols=len(kopfz)); tab.style = "Table Grid"
+            # Spaltenbreiten wie im PDF (vorher alle gleich breit: „Nr.“ so breit wie „Inhalt / Ergebnis“)
+            if a["art"] == "felder":
+                gewicht = [0.26, 0.74]
+            else:
+                gewicht = [0.5 if k == "Nr." else 1.6 if k in ("Inhalt / Ergebnis", "Aufgabe", "Mangel", "Was") else 1 for k in kopfz]
+            tab.autofit = False
+            for j, g in enumerate(gewicht):
+                tab.columns[j].width = Mm(170 * g / sum(gewicht))          # Raster (LibreOffice, Pages)
+                for zelle in tab.columns[j].cells:
+                    zelle.width = Mm(170 * g / sum(gewicht))               # Zellen (Word)
             for j, k in enumerate(kopfz):
                 c = tab.cell(0, j); c.text = k; schattieren(c, farbe)
                 for rr in c.paragraphs[0].runs:
@@ -295,13 +335,24 @@ def docx_erstellen(p: dict, v: dict, brief: dict, ziel: Path) -> Path:
                     c = tab.cell(i, j); c.text = str(x or "")
                     if ist_luecke(x):
                         schattieren(c, "FFF3B0")
+            if a["art"] == "tabelle" and a.get("foto_spalte"):
+                # Fotos zu den Zeilen (0.1.14, Durchsicht 22.12.: standen nur im PDF, im Word fehlten sie)
+                for i, z in enumerate(w or [], 1):
+                    for fp in z.get("_fotos") or []:
+                        if Path(fp).is_file():
+                            try:
+                                d.add_picture(str(fp), height=Mm(35))
+                                cap = d.add_paragraph(f"Foto zu Nr. {z.get('Nr.') or i}"); cap.runs[0].font.size = Pt(8)
+                            except Exception:  # noqa: BLE001 — ein unlesbares Foto darf das Word nicht verhindern
+                                pass
         elif a["art"] == "liste":
             for x in w or []:
                 d.add_paragraph(x, style="List Bullet")
         elif a["art"] == "unterschrift":
             tab = d.add_table(rows=1, cols=len(a["felder"]))
             for j, f in enumerate(a["felder"]):
-                tab.cell(0, j).text = f"\n\n____________________________\n{f}"
+                wer = str((w or {}).get(f) or "").strip()
+                tab.cell(0, j).text = f"\n\n____________________________\n{f}" + (f": {wer}" if wer else "")   # Name wie im PDF
         else:
             para = d.add_paragraph(str(w or "–"))
             if ist_luecke(w):
@@ -366,7 +417,8 @@ def html_vorschau(p: dict, v: dict, brief: dict) -> str:
         elif a["art"] == "liste":
             teile.append("<ul>" + "".join(f"<li>{z(x)}</li>" for x in w or []) + "</ul>")
         elif a["art"] == "unterschrift":
-            teile.append(" &nbsp; ".join(f"______________ {esc(x)}" for x in a["felder"]))
+            teile.append(" &nbsp; ".join(f"______________ {esc(x)}" + (f": {z((w or {}).get(x))}" if (w or {}).get(x) else "")
+                                         for x in a["felder"]))
         else:
             teile.append(f"<div>{z(w or '–')}</div>")
     teile.append(f'<hr><small>{esc(brief["fuss"])}</small></div>')

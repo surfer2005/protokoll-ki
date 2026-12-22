@@ -88,9 +88,15 @@ class GesperrtFehler(Exception):
 
 
 # ---------- Prüfen ----------
+PLATZHALTER = re.compile(r"(?i)^(\[[^\]]*\]|<[^>]*>|tbd|tba|n/?a|n\.\s*a\.?|x{2,}|\.{3}|…)$")
+
+
 def ist_luecke(wert) -> bool:
-    """„? – bitte ergänzen“ bzw. alles, was mit „?“ beginnt, ist eine Lücke."""
-    return str(wert if wert is not None else "").strip().startswith("?")
+    """„? – bitte ergänzen“ bzw. alles, was mit „?“ beginnt, ist eine Lücke. 0.1.14 (Durchsicht 22.12.): ebenso Platzhalter, die ein
+    Modell statt der Lücke schreibt — ein Wert ganz in eckigen Klammern („[Datum]“, „[Name]“), „TBD“, „N/A“, „XX“, „…“ —, sonst
+    ließe sich ein Protokoll mit „Bis wann: [Datum]“ freigeben."""
+    t = str(wert if wert is not None else "").strip()
+    return t.startswith("?") or bool(PLATZHALTER.match(t))
 
 
 def pruefen(v: dict) -> dict:

@@ -28,9 +28,9 @@ class BriefDialog(QDialog):
         from .briefvorschau import BriefVorschau
         from .meine_angaben import gruss_bereinigen
         self.cfg, self.brief, self.geaendert = cfg, dict(b), False
-        self.setWindowTitle("Brief"); self.resize(980, 680)
-        aussen = QHBoxLayout(self)
-        v = QVBoxLayout(); aussen.addLayout(v, 1)
+        self.setWindowTitle("Brief"); self.resize(1180, 780)
+        aussen = QHBoxLayout(self); aussen.setSpacing(20)
+        v = QVBoxLayout(); aussen.addLayout(v, 5)
         v.addWidget(QLabel("<b>Anschrift</b> – je Zeile ein Teil"))
         self.an = QPlainTextEdit("\n".join(b.get("anschrift") or [])); self.an.setMaximumHeight(110); v.addWidget(self.an)
         v.addWidget(QLabel("<b>Betreff</b>")); self.betreff = QLineEdit(b.get("betreff", "")); v.addWidget(self.betreff)
@@ -46,9 +46,10 @@ class BriefDialog(QDialog):
         pdf = QPushButton("Als PDF auf Briefpapier"); primaer(pdf); pdf.clicked.connect(self._pdf); z.addWidget(pdf)
         v.addLayout(z)
         # Vorschau rechts: die erste Seite so, wie sie gedruckt wird — mit dem echten Brief (0.1.13)
+        # 0.1.14 (Rückmeldung 22.12.): volle Höhe, Seitenbreite = Spaltenbreite, scharf; „Groß anzeigen“ bzw. Klick aufs Blatt → Fenster mit Zoom
         rv = QVBoxLayout(); rv.addWidget(QLabel("<b>Vorschau</b>"))
-        self.vorschau = BriefVorschau(self._vorschau_holen, 330); rv.addWidget(self.vorschau); rv.addStretch()
-        aussen.addLayout(rv)
+        self.vorschau = BriefVorschau(self._vorschau_holen, fuellen=True); rv.addWidget(self.vorschau, 1)
+        aussen.addLayout(rv, 4)
         for feld in (self.an, self.text):
             feld.textChanged.connect(self.vorschau.neu)
         self.betreff.textChanged.connect(self.vorschau.neu)
@@ -67,6 +68,10 @@ class BriefDialog(QDialog):
 
     def _schliessen(self) -> None:
         self._uebernehmen(); self.accept()
+
+    def reject(self) -> None:
+        """Esc bzw. Fenster schließen: Änderungen bleiben am Brief im Chat (0.1.14, Durchsicht 22.12.: gingen vorher still verloren)."""
+        self._uebernehmen(); super().reject()
 
     def _pdf(self) -> None:
         self._uebernehmen()

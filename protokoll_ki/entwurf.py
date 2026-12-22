@@ -8,7 +8,7 @@ ohne Wert werden dabei Lücken.
 import json
 import re
 
-from .vorlagen import LUECKE, leeres_blatt, normalisieren
+from .vorlagen import LUECKE, ist_luecke, leeres_blatt, normalisieren
 
 MAX_TEXT = 24000          # so viel Abschrift geht in einem Stück an das Modell (Kontext 12.288 Token je Frage)
 
@@ -109,7 +109,7 @@ def blatt_aus_antwort(antwort: str, v: dict, rahmen: dict | None = None) -> dict
         if a["art"] == "felder":
             for f in a["felder"]:
                 w = ab[a["id"]].get(f, "")
-                if (not w or w.startswith("?")) and bekannt.get(f):
+                if (not w or ist_luecke(w)) and bekannt.get(f):
                     ab[a["id"]][f] = bekannt[f]
                 elif not w:
                     ab[a["id"]][f] = LUECKE

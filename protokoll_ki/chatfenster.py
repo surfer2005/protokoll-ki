@@ -284,6 +284,7 @@ class ChatFenster(QWidget):
         unten.addWidget(self.aufn_info, 1)
         lay.addLayout(unten)
         self.hinweis = QLabel(""); ton(self.hinweis, "leise"); self.hinweis.setWordWrap(True)
+        self.hinweis.linkActivated.connect(lambda u: self.verweis_geklickt(QUrl(u)))
         lay.addWidget(self.hinweis)
         # Vorlesen (0.1.34): keine Leiste unten mehr — „Vorlesen“ steht unter jeder Antwort im Verlauf (feste Stimme)
         self.auswahlen_fuellen(); self.symbole_auffrischen()
@@ -337,7 +338,10 @@ class ChatFenster(QWidget):
     def neu(self, erzwingen: bool = False):
         if self.laeuft and not erzwingen:
             self.hinweis.setText("Erst die laufende Antwort abwarten oder stoppen (■)."); return
+        if self.laeuft:                      # gerade gelöschtes Gespräch: die noch laufende Antwort gehört nicht ins neue (0.1.14)
+            self.weiter = False; self._verworfen = True
         self.vorlesen_anhalten()
+        self._brief_wartet = None            # eine offene Frage nach der Anschrift gehört zum alten Gespräch
         self.nachrichten = []; self.anhang = None; self.hinweis.setText(""); self.gid = None
         self.verlauf_zeigen(); self.titel_zeigen("Neuer Chat"); self.liste.aktualisieren(None)
         self.eingabe.setFocus()
@@ -350,6 +354,8 @@ class ChatFenster(QWidget):
         if not g:
             self.hinweis.setText("Chat nicht gefunden."); self.liste.aktualisieren(); return
         self.vorlesen_anhalten()
+        if gid != self.gid:
+            self._brief_wartet = None        # Frage nach der Anschrift gilt nur im Gespräch, in dem sie gestellt wurde
         self.gid = gid; self.nachrichten = list(g.get("nachrichten") or []); self.anhang = None; self.hinweis.setText("")
         self.titel_zeigen(g.get("titel") or "Chat")
         self.verlauf_zeigen()
@@ -491,6 +497,12 @@ class ChatFenster(QWidget):
         self._tokens = (ein, aus, sek)
 
     def antwort_fertig(self, text: str, fehler: str):
+        if getattr(self, "_verworfen", False):
+            # Antwort zu einem inzwischen gelöschten Gespräch — verwerfen, nicht in das neue schreiben (0.1.14, Durchsicht 22.12.)
+            self._verworfen = False; self.laeuft = False; self._schluessel = None; self._tokens = None
+            self.senden_knopf.setText("↑"); self.senden_knopf.setToolTip("Senden"); self.plus.setEnabled(True)
+            self.mikro.setEnabled(True); self.diktat.setEnabled(True); self.hinweis.setText("")
+            self.verlauf_zeigen(); self.hoehe_anpassen(); return
         if text.startswith("\x00auftrag:"):
             self.laeuft = False; self.hinweis.setText("")
             self.auftrag_ausfuehren(json.loads(text.split(":", 1)[1])); return
@@ -517,8 +529,9 @@ class ChatFenster(QWidget):
             self.laeuft = False; self.hinweis.setText(fehler)
             if text:
                 from .mailnotiz import zerlegen
+                from .meine_angaben import angaben, anzeigename
                 self._sagen("Hier ist die Mail-Notiz. Prüfe sie und wähle, wie sie raus soll – „Senden“ drückst du im Mailprogramm bzw. in WhatsApp.",
-                            mail=zerlegen(text.split(":", 1)[1]))
+                            mail=zerlegen(text.split(":", 1)[1], anzeigename(angaben(self.cfg)) or self.cfg.get("verfasser", "")))
             else:
                 self.verlauf_zeigen()
             return
@@ -597,7 +610,11 @@ class ChatFenster(QWidget):
         if url.scheme() == "vorlage":
             self.protokoll_erstellen(url.path()); return
         if url.scheme() == "entwurf":
+            if self.werkbank is not None and self.werkbank.protokolle.laden(url.path()) is None:
+                self.hinweis.setText("Dieses Protokoll gibt es nicht mehr – es wurde gelöscht."); return
             self.entwurf_oeffnen.emit(url.path()); return
+        if url.scheme() == "nachholen":
+            self.abschrift_nachholen(); return
         if url.scheme() == "briefpdf":
             self.brief_oeffnen(url.path()); return
         if url.scheme() in ("mailsenden", "wasenden"):
@@ -605,6 +622,14 @@ class ChatFenster(QWidget):
         if url.scheme() != "vorlesen":
             if url.scheme() in ("http", "https"):
                 QDesktopServices.openUrl(url)
+            elif url.isLocalFile():                              # Treffer von „Wo liegt …?“
+                from . import macos
+                try:
+                    if not Path(url.toLocalFile()).exists():
+                        raise macos.MacFehler("Die Datei liegt dort nicht mehr (verschoben oder gelöscht).")
+                    macos.im_finder_zeigen(url.toLocalFile())
+                except macos.MacFehler as ex:
+                    self.hinweis.setText(str(ex))
             return
         try:
             nr = int(url.path())
@@ -800,12 +825,26 @@ class ChatFenster(QWidget):
 
     def absicht_behandeln(self, text: str) -> bool:
         """Bitten, die die App selbst erledigt (statt das Modell zu fragen) → True, wenn erledigt."""
+        from . import brief as brief_mod
         if getattr(self, "_brief_wartet", None) is not None:
             # 0.1.13: die App hatte nach der Anschrift gefragt — diese Antwort IST die Anschrift, dann schreibt die KI den Brief
             bitte = self._brief_wartet; self._brief_wartet = None
-            self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
-            if text.strip().lower().rstrip(".!") in ("abbrechen", "abbruch", "nein", "stopp", "doch nicht"):
+            klein = text.strip().lower().rstrip(".!")
+            if klein in ("abbrechen", "abbruch", "nein", "stopp", "doch nicht"):
+                self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
                 self._sagen("Gut, kein Brief."); return True
+            art = absicht.erkennen(text)["art"]
+            # 0.1.14 (22.12.): Knopf „Brief schreiben“ bzw. „ohne Anschrift“ statt einer Anschrift → Brief OHNE Anschrift schreiben
+            # (vorher wurde „Brief schreiben“ als Anschrift genommen → leerer Brief). Eine andere Bitte an die App → Frage verwerfen.
+            if art == "brief" and not brief_mod.hat_anschrift(text) or klein in ("ohne anschrift", "keine anschrift", "weiß nicht",
+                                                                            "weiss nicht", "egal", "später", "spaeter", "weiter"):
+                self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
+                self.brief_erstellen(bitte, anschrift_da=True); return True
+            if art != "chat":
+                return self.absicht_behandeln(text)
+            if text.rstrip().endswith("?") and not brief_mod.hat_anschrift(text):
+                return False                   # eine Frage statt der Anschrift → normaler Chat, der Brief wartet nicht mehr
+            self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
             self.brief_erstellen(f"{bitte}\nAnschrift des Empfängers:\n{text}", anschrift_da=True); return True
         a = absicht.erkennen(text)
         if a["art"] == "chat":
@@ -825,7 +864,7 @@ class ChatFenster(QWidget):
             alle = self.werkbank.vorlagen.alle()
             vid = vorlage_aus_bitte(text, alle)
             if vid:
-                self.protokoll_erstellen(vid)
+                self.protokoll_erstellen(vid, bitte=text)    # die Bitte steht schon im Verlauf (keine zweite Blase „Besprechungsprotokoll“)
             else:
                 self._sagen("Welche Vorlage soll ich nehmen?", wahl=[(v["id"], v["name"], v["id"] == VORGABE) for v in alle])
             return True
@@ -849,9 +888,24 @@ class ChatFenster(QWidget):
         from .ablage_dienst import pfad_aufloesen
         treffer = ab.suchen(a.get("begriff", ""), abl.z.verlauf(), pfad_aufloesen(abl.z.einstellung()["ziel_basis"]))
         if not treffer:
-            self._sagen(f"Zu „{a.get('begriff', '')}“ habe ich in der Ablage nichts gefunden.")
+            # noch nicht abgelegt, aber unter „Zu prüfen“? (0.1.14, Durchsicht 22.12.: sonst hieß es „nichts gefunden“, obwohl die Datei da war)
+            woerter = [ab.falten(w) for w in re.split(r"[\s_\-]+", a.get("begriff", "")) if len(w) > 2]
+            woerter = [w for w in woerter if w not in ("von", "vom", "der", "die", "das", "den", "dem", "des", "fuer", "aus", "mit", "und")]
+            wartet = [v for v in abl.z.vorschlaege() if woerter and all(w in ab.falten(" ".join(
+                [Path(v.get("datei", "")).name, v.get("name", ""), v.get("ziel", "")] + [str(x) for x in (v.get("erkennung") or {}).values()]))
+                for w in woerter)]
+            if wartet:
+                self._sagen(f"Noch nicht abgelegt – wartet unter Ablage → Zu prüfen:\n"
+                            + "\n".join(f"- {Path(v.get('datei', '')).name} → {v.get('ziel') or '?'}" for v in wartet[:8]))
+            else:
+                self._sagen(f"Zu „{a.get('begriff', '')}“ habe ich in der Ablage nichts gefunden.")
         else:
-            self._sagen("Gefunden:\n" + "\n".join(f"- {t['ziel']}/{t['name']}" + (f" ({t['hinweis']})" if t["hinweis"] else "") for t in treffer))
+            # 0.1.14: jeder Treffer ist ein Verweis „im Finder zeigen“ (vorher nur Text — die Datei war nicht zu erreichen)
+            def zeile(t):
+                ort = f"{t['ziel']}/{t['name']}" if t["ziel"] not in ("", ".") else t["name"]
+                ort = ort.replace("[", "(").replace("]", ")")
+                return f"- [{ort}]({QUrl.fromLocalFile(t['pfad']).toString(QUrl.FullyEncoded)})" + (f" ({t['hinweis']})" if t["hinweis"] else "")
+            self._sagen("Gefunden (Klick zeigt die Datei im Finder):\n" + "\n".join(zeile(t) for t in treffer))
         return True
 
     def mailnotiz_erstellen(self, bitte: str):
@@ -1121,10 +1175,64 @@ class ChatFenster(QWidget):
                 self.bote.abschrift.emit("", "", "", f"Tondatei: {ex}")
         threading.Thread(target=los, daemon=True).start()
 
+    # ---------- Abschrift nachholen (0.1.14, Durchsicht 22.12.) ----------
+    # Scheitert die Abschrift (z. B. Whisper noch nicht geladen), bleibt der Ton im Ordner „aufnahmen“ liegen — versprochen war
+    # „Abschrift nachholen“, gebaut war es nicht: die Besprechung war für die Nutzerin verloren. Jetzt: Verweis im Chat und unten im Hinweis.
+    def offene_aufnahmen(self, min_alter: float = 30) -> list:
+        """Aufnahmen ohne Abschrift (neueste zuerst) — ohne solche, in die gerade noch geschrieben wird (Aufnahme in der App oder im Browser)."""
+        if self.werkbank is None or self.aufnahme_karte.laeuft() or getattr(self, "_holt_nach", False):
+            return []
+        from .abschrift import offene
+        jetzt = time.time()
+        raus = []
+        for p in offene(Path(self.werkbank.ordner) / "aufnahmen"):
+            try:
+                if jetzt - p.stat().st_mtime >= min_alter and p.stat().st_size > 44:
+                    raus.append(p)
+            except OSError:
+                pass
+        return sorted(raus, key=lambda p: p.stat().st_mtime, reverse=True)
+
+    def nachholen_anbieten(self) -> None:
+        n = len(self.offene_aufnahmen())
+        if n and not self.laeuft:
+            self.hinweis.setText(f"<a href='nachholen:'>{n} Aufnahme{'n' if n != 1 else ''} ohne Abschrift – jetzt abschreiben</a>")
+
+    def abschrift_nachholen(self) -> None:
+        import wave
+        offen = self.offene_aufnahmen(min_alter=5)
+        if not offen:
+            self.hinweis.setText("Keine Aufnahme ohne Abschrift."); return
+        if self.laeuft or self.aufnahme or self.aufnahme_karte.laeuft():
+            self.hinweis.setText("Erst die laufende Antwort bzw. Aufnahme beenden."); return
+        wav = offen[0]
+        self._holt_nach = True; self.aufn_knopf.setEnabled(False)
+        self.hinweis.setText(f"Die Aufnahme vom {time.strftime('%d.%m. %H:%M', time.localtime(wav.stat().st_mtime))} wird abgeschrieben "
+                             "(Whisper, auf diesem Mac) …")
+
+        def los():
+            from .abschrift import abschreiben
+            from .aufnahme import dauer_text as dt
+            try:
+                with wave.open(str(wav), "rb") as w:
+                    sek = w.getnframes() / max(1, w.getframerate())
+                text = abschreiben(wav, self.hoerer_holen().hoeren_datei, "de", lambda t: self.bote.hinweis.emit(t))
+                self.bote.abschrift.emit(text, dt(sek), "nachgeholt", "" if text.strip() else "In der Aufnahme wurde keine Sprache erkannt.")
+            except Exception as ex:  # noqa: BLE001
+                self.bote.abschrift.emit("", "", "", f"Abschrift ging nicht: {ex} — die Aufnahme bleibt auf diesem Mac.")
+        threading.Thread(target=los, daemon=True).start()
+
     def _abschrift_fertig(self, text: str, dauer: str, quelle: str, fehler: str):
-        self.aufnahme_karte.hide(); self.aufn_knopf.setEnabled(True)
+        self.aufnahme_karte.hide(); self.aufn_knopf.setEnabled(True); self._holt_nach = False
         if fehler:
-            self.hinweis.setText(fehler); return
+            self.hinweis.setText(fehler)
+            n = len(self.offene_aufnahmen(min_alter=0)) if "Abschrift ging nicht" in fehler or "Whisper" in fehler else 0
+            if n:
+                self._sagen(f"Die Abschrift hat nicht geklappt: {fehler}\n\nDie Aufnahme ist nicht verloren – sie liegt noch auf diesem Mac. "
+                            "Sobald die Spracherkennung bereitsteht (Einstellungen → Allgemein → Modelle → Whisper): "
+                            "[Abschrift jetzt nachholen](nachholen:)")
+            return
+        self.hinweis.setText("")                  # „… wird abgeschrieben“ ist erledigt
         self.nachrichten.append({"role": "user", "content": text, "abschrift": True, "dauer": dauer, "quelle": quelle})
         self._sagen("Abschrift fertig (Whisper, auf diesem Mac). Sag „Protokoll erstellen“, wenn du ein Protokoll willst – oder frag "
                     "mich etwas dazu.")

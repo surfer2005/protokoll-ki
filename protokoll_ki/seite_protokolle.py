@@ -140,6 +140,9 @@ class BlattEditor(QWidget):
                 t.itemChanged.connect(lambda it, t=t: (it.setBackground(QColor(GELB) if ist_luecke(it.text()) else QColor(0, 0, 0, 0)), self._aendern()))
                 t.resizeRowsToContents()
                 t.setMinimumHeight(min(360, 44 + sum(t.rowHeight(i) for i in range(t.rowCount())) + 10))
+                # schmales Fenster: Zeilen wachsen mit, statt Text mit „…“ abzuschneiden (0.1.14, Durchsicht 22.12.)
+                t.horizontalHeader().sectionResized.connect(lambda *_a, t=t: t.resizeRowsToContents())
+                t.setTextElideMode(Qt.ElideNone)
                 kv.addWidget(t)
                 self.felder[(a["id"], None)] = t
                 if not gesperrt:
@@ -189,9 +192,21 @@ class BlattEditor(QWidget):
         import shutil
         ziel = self.wb.ordner / "fotos" / self.p["id"]; ziel.mkdir(parents=True, exist_ok=True)
         z = self.p["blatt"]["abschnitte"][a["id"]][r] if r < len(self.p["blatt"]["abschnitte"][a["id"]]) else {}
-        neu = []
+        neu, fehler = [], []
         for p in pfade:
-            d = ziel / Path(p).name; shutil.copy2(p, d); neu.append(str(d))
+            d = ausgabe._frei(ziel / Path(p).name)
+            if Path(p).suffix.lower() == ".heic":            # iPhone-Fotos: PDF und Word brauchen JPEG (sonst fehlten sie still)
+                from .ablage import heic_als_jpg
+                try:
+                    heic_als_jpg(Path(p), d.with_suffix(".jpg")); neu.append(str(d.with_suffix(".jpg")))
+                except OSError as ex:
+                    fehler.append(str(ex))
+                continue
+            shutil.copy2(p, d); neu.append(str(d))
+        if fehler:
+            QMessageBox.information(self, "Foto", "\n".join(fehler))
+        if not neu:
+            return
         self._fotos_extra = getattr(self, "_fotos_extra", {})
         self._fotos_extra.setdefault((a["id"], r), list(z.get("_fotos") or [])).extend(neu)
         n = len(self._fotos_extra[(a["id"], r)])
@@ -245,6 +260,13 @@ class BlattEditor(QWidget):
 class VersandPanel(QFrame):
     geschlossen = Signal()
     vermerkt = Signal()
+    sichtbar = Signal(bool)
+
+    def showEvent(self, e):
+        super().showEvent(e); self.sichtbar.emit(True)
+
+    def hideEvent(self, e):
+        super().hideEvent(e); self.sichtbar.emit(False)
 
     def __init__(self, werkbank, cfg_holen, cfg_speichern):
         super().__init__()
@@ -252,7 +274,12 @@ class VersandPanel(QFrame):
         self.setObjectName("versand")
         self.p = None
         self.weg, self.ton_wahl = "mail", "foermlich"
-        v = QVBoxLayout(self)
+        # Inhalt rollbar (0.1.14, Durchsicht 22.12.): auf einem kleineren Bildschirm lagen „Anhang“ und die Knöpfe sonst über dem Text
+        aussen = QVBoxLayout(self); aussen.setContentsMargins(0, 0, 0, 0)
+        rolle = QScrollArea(); rolle.setWidgetResizable(True); rolle.setFrameShape(QFrame.NoFrame)
+        innen = QWidget(); innen.setObjectName("versand_innen"); rolle.setWidget(innen); aussen.addWidget(rolle)
+        self._rolle = rolle
+        v = QVBoxLayout(innen)
         kopf = QHBoxLayout(); kopf.addWidget(QLabel("<b>Versenden</b>")); kopf.addStretch()
         zu = QPushButton("Schließen"); zu.clicked.connect(lambda: (self.hide(), self.geschlossen.emit())); kopf.addWidget(zu); v.addLayout(kopf)
         self.meldung = QLabel(""); self.meldung.setWordWrap(True); v.addWidget(self.meldung)
@@ -276,6 +303,12 @@ class VersandPanel(QFrame):
         self.auto = QCheckBox("Nach der Freigabe gleich „Versenden“ öffnen")
         self.auto.setChecked(self.cfg_holen().get("versand_auto", True) is not False)
         self.auto.toggled.connect(lambda an: self._cfg("versand_auto", an)); v.addWidget(self.auto)
+        self.text.setMinimumHeight(140)
+
+    def sizeHint(self):
+        from PySide6.QtCore import QSize
+        h = self._rolle.widget().sizeHint().height() + 6
+        return QSize(super().sizeHint().width(), h)
 
     def _cfg(self, k, wert):
         c = self.cfg_holen(); c[k] = wert; self.cfg_speichern(c)
@@ -326,7 +359,7 @@ class VersandPanel(QFrame):
         self.betreff.setText(vs["betreff"])
         for w in (self.betreff, self.betreff_lab):
             w.setVisible(self.weg == "mail")
-        self.text.setPlainText(vs["text"]); self.text.setMinimumHeight(120 if self.ton_wahl == "kurz" else 220)
+        self.text.setPlainText(vs["text"]); self.text.setMinimumHeight(120 if self.ton_wahl == "kurz" else 180)
         self.anhang.setText("Anhang: " + (" · ".join(Path(a).name for a in vs["anhaenge"]) or "noch keine Datei"))
         self.senden.setText("In Mail öffnen" if self.weg == "mail" else "In WhatsApp öffnen")
         self.erkl.setText("Öffnet eine fertige Mail in Apple Mail bzw. Outlook mit Anhang – du drückst nur noch „Senden“."
@@ -515,13 +548,18 @@ class NeuesProtokoll(QWidget):
         links = QScrollArea(); links.setWidgetResizable(True); links.setFrameShape(QFrame.NoFrame)
         self.editor = BlattEditor(self.wb); self.editor.geaendert.connect(self._seite_rechts)
         self.vorschau = QTextBrowser(); self.vorschau.hide()
+        # Blatt wie Papier: auch im dunklen Modus weiß (0.1.14, Durchsicht 22.12.: dunkle Schrift auf dunklem Grund war kaum lesbar)
+        self.vorschau.setStyleSheet("QTextBrowser { background: #ffffff; color: #222222; }")
         lw = QWidget(); lv = QVBoxLayout(lw); lv.addWidget(self.editor); lv.addWidget(self.vorschau, 1); links.setWidget(lw)
-        rechts = QWidget(); rechts.setFixedWidth(330); self.rv = QVBoxLayout(rechts)
+        rechts = QWidget(); rechts.setMinimumWidth(250); rechts.setMaximumWidth(330); self.rv = QVBoxLayout(rechts)
         self.versand = VersandPanel(self.wb, self.cfg_holen, self.cfg_speichern); self.versand.hide()
         self.versand.vermerkt.connect(self._seite_rechts)
-        spalte = QVBoxLayout(); spalte.addWidget(self.versand)
-        zwei = QHBoxLayout(); zwei.addWidget(links, 1); zwei.addWidget(rechts)
-        spalte.addLayout(zwei, 1)
+        spalte = QVBoxLayout(); spalte.addWidget(self.versand, 1)
+        zwei_w = QWidget(); zwei = QHBoxLayout(zwei_w); zwei.setContentsMargins(0, 0, 0, 0); zwei.addWidget(links, 1); zwei.addWidget(rechts)
+        spalte.addWidget(zwei_w, 1)
+        # Beim Versenden hat das Fenster „Versenden“ den ganzen Platz — sonst war „In Mail öffnen“ auf kleineren Bildschirmen nur
+        # durch Rollen erreichbar (0.1.14, Durchsicht 22.12.); „Schließen“ zeigt das Protokoll wieder
+        self.versand.sichtbar.connect(lambda an: zwei_w.setVisible(not an))
         h.addLayout(spalte)
         self.r_titel = QLabel(""); self.r_text = QLabel(""); self.r_text.setWordWrap(True); self.r_text.setTextFormat(Qt.RichText)
         self.r_text.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -578,7 +616,7 @@ class NeuesProtokoll(QWidget):
             d = self.p.get("dateien") or {}
             name = ausgabe.ORTE.get(speicher_aus(self.cfg_holen()).get("ort"), ("Speicherort",))[0]
             self.r_titel.setText("<b>Freigegeben</b>")
-            self.r_text.setText(f"Gespeichert in {name}:<br>" + "<br>".join(f"<code>{brechbar(x)}</code>" for x in d.values())
+            self.r_text.setText(f"Gespeichert ({name}):<br>" + "<br>".join(f"<code>{brechbar(x)}</code>" for x in d.values())
                                 + "<br><br>Der Ton ist gelöscht. Das Protokoll ist gesperrt.")
             self.vermerke.setText("<br>".join("✓ " + x.get("text", "") for x in self.p.get("versand") or []))
         else:

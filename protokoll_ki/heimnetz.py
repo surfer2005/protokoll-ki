@@ -725,14 +725,14 @@ class HeimnetzDienst:
             return False
         self._faden = threading.Thread(target=self._server.serve_forever, kwargs={"poll_interval": 0.5}, name="heimnetz", daemon=True)
         self._faden.start()
-        self.melden(f"Chat im Heimnetz läuft: {', '.join(self.adressen())}")
+        self.melden(f"Browser-Zugang läuft: {', '.join(self.adressen())}")
         return True
 
     def stoppen(self) -> None:
         s, self._server = self._server, None
         if s is not None:
             s.shutdown(); s.server_close()
-            self.melden("Chat im Heimnetz angehalten.")
+            self.melden("Browser-Zugang angehalten.")
 
     def anwenden(self) -> bool:
         """Einstellung übernehmen: an → (neu) starten, aus → anhalten."""
@@ -1326,7 +1326,7 @@ def _erweitern():
     def _aufnahme_start(self, h, zugang: str) -> None:
         from .aufnahme import WavSchreiber, ZUSTIMMUNG_FEHLT
         if self._tls is None or not h.sicher:
-            return self._json(h, 403, {"fehler": "Aufnehmen nur über HTTPS (Einstellungen → Chat im Heimnetz)."})
+            return self._json(h, 403, {"fehler": "Aufnehmen nur über HTTPS (am Mac: Einstellungen → Browser-Zugang)."})
         d = self._json_body(h)
         if d is None:
             return
