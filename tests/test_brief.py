@@ -61,8 +61,10 @@ def test_pdf_mit_briefpapier(tmp_path):
     assert len(doc) >= 2 and all(f"Seite {i + 1} von {len(doc)}" in doc[i].get_textpage().get_text_range() for i in range(len(doc)))
 
 
-def test_speichern_im_ordner_briefe(tmp_path):
+def test_speichern_im_ordner_briefe(tmp_path, monkeypatch):
+    from protokoll_ki import werkbank
     from protokoll_ki.brief_dialog import pdf_speichern
+    monkeypatch.setattr(werkbank, "ablage_basis", lambda: None)      # Mac ohne Ablage (auf dem Bau-Mac gibt es den Ordner schon)
     cfg = {"speichern": {"ort": "lokal", "pfad": str(tmp_path / "Protokolle")}, "verfasser": "Paula Probe", "brief": {"logo_text": "MG"}}
     a = pdf_speichern(brief.zerlegen(ANTWORT), cfg); b = pdf_speichern(brief.zerlegen(ANTWORT), cfg)
     assert a.parent == tmp_path / "Briefe" and a != b and a.is_file() and b.is_file()     # nie überschrieben
@@ -157,6 +159,7 @@ def test_briefe_neben_protokolle_und_keine_kopien(tmp_path, monkeypatch):
     from protokoll_ki import brief_dialog as bd, werkbank
     app = QApplication.instance() or QApplication([]); assert app
     (tmp_path / "Protokolle").mkdir(); (tmp_path / "Dokumente").mkdir()
+    monkeypatch.setattr(werkbank, "ablage_basis", lambda: None)
     assert werkbank.briefe_ordner(tmp_path / "Protokolle") == tmp_path / "Briefe"
     assert werkbank.briefe_ordner(tmp_path / "Dokumente") == tmp_path / "Dokumente" / "Briefe"
     assert werkbank.briefe_ordner(Path("/Volumes/Protokolle")) == Path("/Volumes/Protokolle/Briefe")         # Netzlaufwerk selbst
