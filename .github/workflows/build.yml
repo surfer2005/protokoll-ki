@@ -38,7 +38,10 @@ jobs:
           PY
       - name: App bauen
         run: |
+          # ALLE eigenen Module mitnehmen: PyInstaller packt nur, was schon jemand importiert (22.12.: fernrechnen und korrektur_* fehlten im Bündel)
+          MODULE=(); for f in protokoll_ki/*.py; do m=$(basename "$f" .py); [ "$m" = "__init__" ] || MODULE+=(--hidden-import "protokoll_ki.$m"); done
           pyinstaller --noconfirm --windowed --name "Protokoll KI" --osx-bundle-identifier de.bsb.protokoll-ki \
+            "${MODULE[@]}" \
             --collect-all pypdfium2 --collect-data docx --collect-data reportlab --collect-submodules watchdog \
             --hidden-import PySide6.QtSvg --hidden-import PySide6.QtMultimedia \
             --hidden-import Vision --hidden-import Quartz --hidden-import Foundation --hidden-import AppKit \
