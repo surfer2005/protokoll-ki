@@ -68,9 +68,16 @@ SO_GEHTS = [
     ("Zu prüfen", "Ablage → „Zu prüfen“: Ziel ansehen, „Ablegen“ oder „Ziel ändern“. Eine Mitteilung meldet neue Dokumente."),
     ("Protokoll erstellen", "Im Chat erzählen oder aufnehmen (● Aufnehmen) – oder eine Tonaufnahme (z. B. vom iPhone) auf die Fläche unten "
                             "in der Seitenleiste ziehen. Dann „Protokoll erstellen“. Fertige Protokolle stehen unter „Protokolle“ zum Prüfen und Freigeben."),
-    ("Brief schreiben", "Im Chat „Brief schreiben“ oder „Schreib einen Brief an … wegen …“ — die KI schreibt Anschrift, Betreff und Text. "
-                        "„Ansehen, ändern, als PDF“ setzt ihn auf das Briefpapier (Logo, Absenderzeile, Informationen, Fußzeile: Einstellungen → "
-                        "Protokolle → Briefpapier). Gespeichert im Ordner „Briefe“ beim Speicherort der Protokolle."),
+    ("Meine Angaben", "Einstellungen → Allgemein → Meine Angaben (oder oben in der Seitenleiste auf „Guten Tag, …“ klicken): Name, "
+                      "Firma, Anschrift, Telefon, E-Mail. Daraus kommen Absenderzeile, Gruß, Ansprechpartner, der Stempel beim Freigeben und "
+                      "dein Eintrag „Ich“ in der Namensliste."),
+    ("Brief schreiben", "Im Chat „Brief schreiben“ oder „Schreib einen Brief an … wegen …“. Fehlt die Anschrift, fragt die App zuerst danach, "
+                        "dann schreibt die KI Betreff und Text und das Fenster „Brief“ öffnet sich mit Vorschau. „Als PDF auf Briefpapier“ "
+                        "(Logo, Farbe, Fußzeile: Einstellungen → Protokolle → Briefpapier) speichert ihn im Ordner „Briefe“ beim Speicherort."),
+    ("Namensliste", "Seite „Namen“: Nachname, Vorname, Funktion, E-Mail, Handy — für Teilnehmer und Empfänger. Löschen über den "
+                    "Papierkorb in der Zeile. Excel mit den Spalten Nachname; Vorname; Funktion; E-Mail; Handy übernehmen."),
+    ("Fehler", "Geht etwas nicht, steht der Grund in einer Meldung. Unerwartete Fehler stehen unter Einstellungen → Allgemein → „Fehler“ — "
+               "„Kopieren“ und in eine Nachricht einfügen."),
     ("Fristen", "Zahlungsziele und Fristen liest die App mit. Ablage → „Fristen“, eine Woche vorher kommt eine Mitteilung; „In Kalender“ "
                 "legt einen Termin an."),
     ("Besprechung am Handy aufnehmen", "Im Browser (Chat im Heimnetz, mit HTTPS) → Protokolle → „Besprechung aufnehmen“: Zustimmung "

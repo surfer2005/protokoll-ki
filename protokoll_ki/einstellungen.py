@@ -87,9 +87,16 @@ def geladen_merken(mid: str, ja: bool = True) -> None:
 
 def laden() -> dict:
     try:
-        return json.loads(DATEI.read_text("utf-8"))
+        cfg = json.loads(DATEI.read_text("utf-8"))
     except (OSError, ValueError):
         return {}
+    from .meine_angaben import uebernehmen
+    if uebernehmen(cfg):                 # 0.1.13: Name/Firma/Absenderzeile/Informationen einmal nach „Meine Angaben“
+        try:
+            speichern(cfg)
+        except OSError:
+            pass
+    return cfg
 
 
 def speichern(daten: dict) -> None:

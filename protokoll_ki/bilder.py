@@ -34,4 +34,12 @@ def alle(app, f, ordner: Path) -> list[Path]:
                     f.chat.aufnahme_karte.show(); foto(f"{modus}-chat-aufnahme"); f.chat.aufnahme_karte.hide()
                 except Exception:  # noqa: BLE001
                     pass
+        # 0.1.13: Fenster „Brief“ mit Vorschau (Beispielbrief)
+        try:
+            from .brief_dialog import BriefDialog
+            from .briefvorschau import BEISPIEL
+            d = BriefDialog(f, BEISPIEL, f.cfg); d.show(); _warten(app, 1.2)
+            p = ordner / f"{modus}-brief.png"; d.grab().save(str(p)); raus.append(p); d.close()
+        except Exception:  # noqa: BLE001
+            pass
     return raus

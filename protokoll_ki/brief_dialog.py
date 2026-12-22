@@ -14,28 +14,50 @@ def pdf_speichern(b: dict, cfg: dict) -> Path:
     ordner = ausgabe.ziel_ordner(speicher_aus(cfg)["pfad"]) / "Briefe"
     ordner.mkdir(parents=True, exist_ok=True)
     ziel = ausgabe._frei(ordner / brief.dateiname(b))
-    return brief.pdf_erstellen(b, brief_aus(cfg), cfg.get("verfasser", ""), ziel)
+    return brief.pdf_erstellen(b, brief_aus(cfg), _name(cfg), ziel)
+
+
+def _name(cfg: dict) -> str:
+    from .meine_angaben import angaben, anzeigename
+    return anzeigename(angaben(cfg)) or (cfg.get("verfasser") or "")
 
 
 class BriefDialog(QDialog):
     def __init__(self, parent, b: dict, cfg: dict):
         super().__init__(parent)
+        from .briefvorschau import BriefVorschau
+        from .meine_angaben import gruss_bereinigen
         self.cfg, self.brief, self.geaendert = cfg, dict(b), False
-        self.setWindowTitle("Brief"); self.resize(620, 640)
-        v = QVBoxLayout(self)
+        self.setWindowTitle("Brief"); self.resize(980, 680)
+        aussen = QHBoxLayout(self)
+        v = QVBoxLayout(); aussen.addLayout(v, 1)
         v.addWidget(QLabel("<b>Anschrift</b> – je Zeile ein Teil"))
         self.an = QPlainTextEdit("\n".join(b.get("anschrift") or [])); self.an.setMaximumHeight(110); v.addWidget(self.an)
         v.addWidget(QLabel("<b>Betreff</b>")); self.betreff = QLineEdit(b.get("betreff", "")); v.addWidget(self.betreff)
-        v.addWidget(QLabel("<b>Text</b> – mit Anrede und Gruß; der Name darunter kommt aus Einstellungen → Protokolle → Name"))
-        self.text = QPlainTextEdit(b.get("text", "")); v.addWidget(self.text, 1)
-        hinweis = QLabel("Logo, Absenderzeile, Informationen und Fußzeile: Einstellungen → Protokolle → Briefpapier. "
-                         "Lücken in [ eckigen Klammern ] erscheinen gelb – vor dem Versand füllen.")
+        v.addWidget(QLabel("<b>Text</b> – mit Anrede und Gruß; der Name darunter kommt aus Meine Angaben"))
+        # Was die KI unter den Gruß geschrieben hat (z. B. „[Name des Absenders]“), fällt weg — die App setzt den Namen (0.1.13)
+        self.text = QPlainTextEdit(gruss_bereinigen(b.get("text", ""), _name(cfg))); v.addWidget(self.text, 1)
+        hinweis = QLabel("Logo und Fußzeile: Einstellungen → Protokolle → Briefpapier. Absenderzeile, Telefon, E-Mail und Name: "
+                         "Einstellungen → Allgemein → Meine Angaben. Lücken in [ eckigen Klammern ] erscheinen gelb – vor dem Versand füllen.")
         hinweis.setWordWrap(True); ton(hinweis, "leise"); v.addWidget(hinweis)
         self.meldung = QLabel(""); self.meldung.setWordWrap(True); v.addWidget(self.meldung)
         z = QHBoxLayout(); z.addStretch()
         ab = QPushButton("Schließen"); ab.clicked.connect(self._schliessen); z.addWidget(ab)
         pdf = QPushButton("Als PDF auf Briefpapier"); primaer(pdf); pdf.clicked.connect(self._pdf); z.addWidget(pdf)
         v.addLayout(z)
+        # Vorschau rechts: die erste Seite so, wie sie gedruckt wird — mit dem echten Brief (0.1.13)
+        rv = QVBoxLayout(); rv.addWidget(QLabel("<b>Vorschau</b>"))
+        self.vorschau = BriefVorschau(self._vorschau_holen, 330); rv.addWidget(self.vorschau); rv.addStretch()
+        aussen.addLayout(rv)
+        for feld in (self.an, self.text):
+            feld.textChanged.connect(self.vorschau.neu)
+        self.betreff.textChanged.connect(self.vorschau.neu)
+        self.vorschau.zeichnen()
+
+    def _vorschau_holen(self):
+        b = {"anschrift": [x.strip() for x in self.an.toPlainText().splitlines() if x.strip()],
+             "betreff": self.betreff.text().strip(), "text": self.text.toPlainText().strip()}
+        return b, brief_aus(self.cfg), _name(self.cfg)
 
     def _uebernehmen(self) -> None:
         neu = {"anschrift": [x.strip() for x in self.an.toPlainText().splitlines() if x.strip()],

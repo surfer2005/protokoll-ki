@@ -18,7 +18,8 @@ HANDY_EINGANG = "Handy-Scans"
 def brief_aus(cfg: dict) -> dict:
     b = dict(ausgabe.VORGABE_BRIEF)
     b.update({k: v for k, v in (cfg.get("brief") or {}).items() if k in b})
-    return b
+    from .meine_angaben import ins_papier
+    return ins_papier(b, cfg)          # Firma, Absenderzeile, Informationen aus „Meine Angaben“ (0.1.13)
 
 
 def speicher_aus(cfg: dict) -> dict:
@@ -40,7 +41,9 @@ class Werkbank:
 
     # ---------- Angaben ----------
     def verfasser(self) -> str:
-        return (self.cfg_holen().get("verfasser") or "").strip()
+        from .meine_angaben import angaben, anzeigename
+        cfg = self.cfg_holen()
+        return anzeigename(angaben(cfg)) or (cfg.get("verfasser") or "").strip()
 
     def sprache(self) -> str:
         return self.cfg_holen().get("sprache") or "de"

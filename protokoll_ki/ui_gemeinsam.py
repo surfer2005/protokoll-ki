@@ -24,6 +24,7 @@ class Hauptbereich(QWidget):
     Vorlagen · Namen, darunter die Gespräche, ganz unten „Einstellungen“ (Klick-Dummy „Protokoll KI“). Hat die Reiter-Schnittstelle von
     QTabWidget (addTab, count, tabText, setCurrentIndex, currentIndex) — Seiten zählen in der Reihenfolge des Anlegens."""
     modus_gewaehlt = Signal(str)
+    begruessung_geklickt = Signal()
 
     def __init__(self, version: str):
         super().__init__()
@@ -36,7 +37,13 @@ class Hauptbereich(QWidget):
         marke = QLabel("Protokoll KI"); marke.setObjectName("marke")
         stand = QLabel(version); stand.setObjectName("marke_klein")
         kopf.addSpacing(12); kopf.addWidget(marke); kopf.addWidget(stand, 0, Qt.AlignBottom); kopf.addStretch()
-        lv.addLayout(kopf); lv.addSpacing(12)
+        lv.addLayout(kopf)
+        # 0.1.13: klein unter „Protokoll KI“ — „Guten Morgen/Tag/Abend, Vorname Nachname“ aus „Meine Angaben“, Klick führt dorthin
+        self.begruessung = QPushButton(""); self.begruessung.setObjectName("begruessung"); self.begruessung.setFlat(True)
+        self.begruessung.setCursor(Qt.PointingHandCursor); self.begruessung.setToolTip("Meine Angaben")
+        self.begruessung.setStyleSheet("QPushButton#begruessung { text-align: left; border: none; padding: 0 0 0 12px; font-size: 12px; }")
+        self.begruessung.clicked.connect(self.begruessung_geklickt.emit)
+        lv.addWidget(self.begruessung); lv.addSpacing(8)
         self.nav = self._navliste(); lv.addWidget(self.nav)
         # darunter: Gespräche des Chats (zusatz()), sonst freier Raum
         self.mitte = QVBoxLayout(); self.mitte.setContentsMargins(0, 10, 0, 0); lv.addLayout(self.mitte, 1)

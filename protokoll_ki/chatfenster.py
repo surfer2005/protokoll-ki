@@ -507,6 +507,9 @@ class ChatFenster(QWidget):
                 from .brief import zerlegen as brief_zerlegen
                 self._sagen("Hier ist der Brief. Prüfe ihn – unter „Ansehen, ändern, als PDF“ kannst du alles ändern und ihn auf das "
                             "Briefpapier setzen.", brief=brief_zerlegen(text.split(":", 1)[1]))
+                from PySide6.QtCore import QTimer
+                nr = str(len(self.nachrichten) - 1)
+                QTimer.singleShot(0, lambda: self.brief_oeffnen(nr))     # gleich das Brief-Fenster mit Vorschau (0.1.13)
             else:
                 self.verlauf_zeigen()
             return
@@ -797,6 +800,13 @@ class ChatFenster(QWidget):
 
     def absicht_behandeln(self, text: str) -> bool:
         """Bitten, die die App selbst erledigt (statt das Modell zu fragen) → True, wenn erledigt."""
+        if getattr(self, "_brief_wartet", None) is not None:
+            # 0.1.13: die App hatte nach der Anschrift gefragt — diese Antwort IST die Anschrift, dann schreibt die KI den Brief
+            bitte = self._brief_wartet; self._brief_wartet = None
+            self.nachrichten.append({"role": "user", "content": text}); self.eingabe.clear(); self.ablegen()
+            if text.strip().lower().rstrip(".!") in ("abbrechen", "abbruch", "nein", "stopp", "doch nicht"):
+                self._sagen("Gut, kein Brief."); return True
+            self.brief_erstellen(f"{bitte}\nAnschrift des Empfängers:\n{text}", anschrift_da=True); return True
         a = absicht.erkennen(text)
         if a["art"] == "chat":
             return False
@@ -868,7 +878,7 @@ class ChatFenster(QWidget):
                 self.bote.fertig.emit("", f"Mail-Notiz ging nicht: {ex}")
         threading.Thread(target=los, daemon=True).start()
 
-    def brief_erstellen(self, bitte: str):
+    def brief_erstellen(self, bitte: str, anschrift_da: bool = False):
         """Brief auf Briefpapier (Frage des Chefs, Peter 21.12.): die KI schreibt Anschrift, Betreff und Text aus Gespräch bzw. Abschrift."""
         from . import brief, mailnotiz
         engine = self.engine_holen()
@@ -878,6 +888,10 @@ class ChatFenster(QWidget):
         if not q and len(bitte) < 40:
             self._sagen("An wen geht der Brief und worum geht es? Schreib ein paar Stichworte (Empfänger mit Anschrift, Anliegen) – "
                         "dann sag „Brief schreiben“."); return
+        if not anschrift_da and not brief.hat_anschrift(q + "\n" + bitte):
+            # Ablauf (0.1.13): fehlt die Anschrift, zuerst danach fragen — dann schreibt die KI, dann öffnet das Brief-Fenster
+            self._brief_wartet = bitte
+            self._sagen("An welche Anschrift geht der Brief? Schreib sie hier hinein (Firma oder Name, Straße und Hausnummer, PLZ und Ort)."); return
         nachr = brief.auftrag(q, bitte)
         self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac schreibt den Brief …"); self.verlauf_zeigen("")
 

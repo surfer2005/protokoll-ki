@@ -179,37 +179,72 @@ def abschnitte_aus_text(text: str) -> list[dict]:
 
 
 class NamenSeite(QWidget):
+    """Namensliste (0.1.13): Spalten Ich · Nachname · Vorname · Funktion · E-Mail · Handy, Papierkorb je Zeile (mit Rückfrage).
+    Der Eintrag „Ich“ kommt aus „Meine Angaben“ — Name und E-Mail werden dort gepflegt, hier nur Funktion und Handy."""
+    SPALTEN = ("ich", "nachname", "vorname", "funktion", "email", "handy")
+    zu_meinen_angaben = Signal()
+
     def __init__(self, werkbank):
         super().__init__()
         self.wb = werkbank
         v = QVBoxLayout(self)
-        v.addWidget(leise("Für die Teilnehmer-Vorschläge und als Empfänger beim Versenden. Bleibt auf diesem Mac."))
-        self.tab = QTableWidget(0, 4); self.tab.setHorizontalHeaderLabels(["Name", "Funktion", "E-Mail", "Handy (WhatsApp)"])
-        self.tab.verticalHeader().hide(); self.tab.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        v.addWidget(QLabel("<b>Adressbuch für Protokolle:</b> Teilnehmer-Vorschläge und Empfänger beim Versenden. Bleibt auf diesem Mac."))
+        self.tab = QTableWidget(0, 7)
+        self.tab.setHorizontalHeaderLabels(["Ich", "Nachname", "Vorname", "Funktion", "E-Mail", "Handy", ""])
+        self.tab.verticalHeader().hide()
+        kopf = self.tab.horizontalHeader(); kopf.setSectionResizeMode(QHeaderView.Stretch)
+        for i in (0, 6):
+            kopf.setSectionResizeMode(i, QHeaderView.ResizeToContents)
         self.tab.itemChanged.connect(self._geaendert)
         v.addWidget(self.tab, 1)
         z = QHBoxLayout()
         a = QPushButton("+ Name"); a.clicked.connect(self.neu)
-        x = QPushButton("Aus Excel übernehmen (Name; Funktion; E-Mail; Handy)"); x.clicked.connect(self.excel)
-        w = QPushButton("Gewählten Namen entfernen"); w.clicked.connect(self.weg)
-        for b in (a, x, w):
+        x = QPushButton("Aus Excel übernehmen (Nachname; Vorname; Funktion; E-Mail; Handy)"); x.clicked.connect(self.excel)
+        for b in (a, x):
             z.addWidget(b)
         z.addStretch(); v.addLayout(z)
+        self.ich_hinweis = leise("„Ich“ bist du: Name und E-Mail kommen aus Einstellungen → Allgemein → Meine Angaben.")
+        v.addWidget(self.ich_hinweis)
         self.meldung = leise(""); v.addWidget(self.meldung)
 
     def zeichnen(self):
+        from .aussehen import symbol
         self.tab.blockSignals(True)
-        l = self.wb.namen.alle(); self.tab.setRowCount(len(l))
+        l = sorted(self.wb.namen.alle(), key=lambda x: (not x.get("ich"), x["name"].lower()))
+        self.tab.setRowCount(len(l))
         for i, n in enumerate(l):
-            for j, k in enumerate(("name", "funktion", "email", "handy")):
-                it = QTableWidgetItem(n.get(k, "")); it.setData(Qt.UserRole, n["name"]); self.tab.setItem(i, j, it)
+            ich = bool(n.get("ich"))
+            for j, k in enumerate(self.SPALTEN):
+                it = QTableWidgetItem("✓" if (k == "ich" and ich) else ("" if k == "ich" else n.get(k, "")))
+                it.setData(Qt.UserRole, n["name"])
+                if k == "ich" or (ich and k in ("nachname", "vorname", "email")):
+                    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+                    if ich and k != "ich":
+                        it.setToolTip("Aus Meine Angaben – dort ändern")
+                self.tab.setItem(i, j, it)
+            if ich:
+                kn = QPushButton("Meine Angaben"); kn.setFlat(True); kn.setToolTip("Name und E-Mail dort ändern")
+                kn.clicked.connect(self.zu_meinen_angaben.emit)
+            else:
+                kn = QPushButton(); kn.setIcon(symbol("papierkorb", "rot")); kn.setFlat(True); kn.setToolTip("Eintrag löschen")
+                kn.clicked.connect(lambda _=False, name=n["name"]: self.weg(name))
+            self.tab.setCellWidget(i, 6, kn)
         self.tab.blockSignals(False)
+
+    def _werte(self, r) -> dict:
+        return {k: (self.tab.item(r, j).text() if self.tab.item(r, j) else "") for j, k in enumerate(self.SPALTEN) if k != "ich"}
 
     def _geaendert(self, it):
         r = it.row()
-        werte = {k: (self.tab.item(r, j).text() if self.tab.item(r, j) else "") for j, k in enumerate(("name", "funktion", "email", "handy"))}
+        name = self.tab.item(r, 1).data(Qt.UserRole)
+        werte = self._werte(r)
+        if not werte["nachname"].strip() and not werte["vorname"].strip():
+            # Name geleert → fragen statt still zu scheitern (vorher: „Name fehlt.“)
+            if QMessageBox.question(self, "Namensliste", f"Eintrag „{name}“ löschen?") == QMessageBox.Yes:
+                self.wb.namen.entfernen(name); self.meldung.setText(f"„{name}“ gelöscht.")
+            self.zeichnen(); return
         try:
-            self.wb.namen.setzen(werte, alt_name=self.tab.item(r, 0).data(Qt.UserRole))
+            self.wb.namen.setzen(werte, alt_name=name)
             self.meldung.setText("")
         except NamenFehler as ex:
             self.meldung.setText(str(ex))
@@ -223,10 +258,11 @@ class NamenSeite(QWidget):
             except NamenFehler as ex:
                 self.meldung.setText(str(ex))
 
-    def weg(self):
-        r = self.tab.currentRow()
-        if r >= 0:
-            self.wb.namen.entfernen(self.tab.item(r, 0).data(Qt.UserRole)); self.zeichnen()
+    def weg(self, name: str):
+        """Papierkorb in der Zeile (0.1.13: vorher Knopf unten mit Markierung, die beim Neuzeichnen verloren ging → tat nichts)."""
+        if QMessageBox.question(self, "Namensliste", f"Eintrag „{name}“ löschen?") != QMessageBox.Yes:
+            return
+        self.wb.namen.entfernen(name); self.meldung.setText(f"„{name}“ gelöscht."); self.zeichnen()
 
     def excel(self):
         pfad, _ = QFileDialog.getOpenFileName(self, "Namensliste", str(Path.home()), "Excel oder CSV (*.xlsx *.csv *.txt)")

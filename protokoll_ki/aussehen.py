@@ -32,6 +32,7 @@ TOENE = {"#2e7d5b": "gruen", "#b3412f": "rot", "#9a6b0f": "gelb", "#666": "leise
 
 # Schlichte Strich-Symbole (24 × 24) — wie in der Claude-App, ohne Bilddateien
 SYMBOLE = {
+    "papierkorb": '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
     "geraet": '<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     "chat": '<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>',
     "training": '<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.4L12 15l-1.8-4.6L5.5 9l4.7-1.4z"/><path d="M18 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',

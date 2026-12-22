@@ -157,6 +157,21 @@ class Fenster(QMainWindow):
             wer.append("Vorlesen")
         return wer
 
+    def _begruessung(self):
+        from .meine_angaben import angaben, begruessung
+        self.haupt.begruessung.setText(begruessung(angaben(self.cfg)))
+
+    def _angaben_neu(self):
+        from .meine_angaben import angaben
+        self._begruessung()
+        try:
+            self.werkbank.namen.ich_setzen(angaben(self.cfg))
+        except Exception as ex:  # noqa: BLE001
+            from . import fehlerprotokoll
+            fehlerprotokoll.ausnahme("Ich-Eintrag der Namensliste", ex)
+        if hasattr(self, "namen"):
+            self.namen.zeichnen()
+
     # ---------- Aufbau ----------
     def _bauen(self):
         sp = self.cfg.get("sprache") or "de"
@@ -211,6 +226,13 @@ class Fenster(QMainWindow):
         self.einst.zugang_geaendert.connect(self._zugang_neu)
         self.einst.dienst_geaendert.connect(lambda _an: (self._beobachten_wenn_noetig(), self._menueleiste()))
         self.einst.modell_geaendert.connect(lambda: self.engine_holen())
+        # Meine Angaben (0.1.13): Begrüßung oben in der Seitenleiste, Klick → Einstellungen → Allgemein → Meine Angaben; der eigene
+        # Eintrag „Ich“ in der Namensliste kommt von dort
+        self.namen.zu_meinen_angaben.connect(lambda: (self.zeigen("einstellungen"), self.einst.meine_angaben_zeigen()))
+        self.haupt.begruessung_geklickt.connect(lambda: (self.zeigen("einstellungen"), self.einst.meine_angaben_zeigen()))
+        self.einst.angaben_geaendert.connect(self._angaben_neu)
+        self._gruss_takt = QTimer(self); self._gruss_takt.setInterval(10 * 60 * 1000); self._gruss_takt.timeout.connect(self._begruessung)
+        self._gruss_takt.start(); self._angaben_neu()
         self.lader.fertig.connect(lambda *_a: self.einst.modelle_fuellen())
         self.aussehen(self.cfg.get("aussehen", "system"), speichern_=False)
         # Ins ganze Fenster ziehen (0.1.8): Mails und Dateien → Ablage; dazu die Fläche in der Seitenleiste (0.1.9, Peter 19.12.)
@@ -425,6 +447,8 @@ def main():
         app.exec()
         print("Start-Prüfung: ok")
         return
+    from . import fehlerprotokoll
+    fehlerprotokoll.einrichten()          # 0.1.13: unerwartete Fehler aufzeichnen (Einstellungen → Allgemein → Fehler)
     app = QApplication(sys.argv)
     app.setApplicationName("Protokoll KI")
     app.setQuitOnLastWindowClosed(False)

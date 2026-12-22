@@ -2,7 +2,8 @@
 schreibt Anschrift, Betreff und Text; daraus ein PDF nach DIN 5008 Form B wie der Briefbogen in KAI (pdf-briefbogen.js):
 Logo oben rechts mit Linie, Absenderzeile klein über dem Anschriftfeld (45 mm von oben), Informationen (Datum, Ansprechpartner, Telefon …)
 neben bzw. unter der Anschrift, Falz- und Lochmarken, Betreff fett, Text, Gruß mit Name, Fußzeile + „Seite x von y“ auf jeder Seite.
-Logo, Absenderzeile, Informationen und Fußzeile kommen aus Einstellungen → Protokolle → Briefpapier — nichts fest eingebaut.
+Logo und Fußzeile kommen aus Einstellungen → Protokolle → Briefpapier, Absenderzeile, Informationen und der Name unter dem Gruß aus
+Einstellungen → Allgemein → Meine Angaben (0.1.13) — nichts fest eingebaut.
 Reine Teile (Auftrag, Antwort zerlegen) ohne Qt; das PDF baut `pdf_erstellen` (reportlab)."""
 import re
 from datetime import date
@@ -13,6 +14,14 @@ SYSTEM = ("Du schreibst einen sachlichen Geschäftsbrief auf Deutsch aus den Ang
           "Betreff: <kurzer Betreff>\n\n<Anrede>,\n\n<Text des Briefes>\n\n<Grußformel>\n\n"
           "Regeln: nur was in den Angaben steht, nichts erfinden — fehlt etwas (Anschrift, Datum, Betrag), schreib es als [ … ] in eckigen "
           "Klammern. Keine Unterschrift und keinen Namen unter den Gruß (setzt die App). Kein Markdown, keine Einleitung wie „Hier ist …“.")
+
+
+def hat_anschrift(text: str) -> bool:
+    """Steht im Text eine Anschrift? (PLZ + Ort oder Straße mit Hausnummer) — fehlt sie, fragt der Chat zuerst danach (0.1.13)."""
+    t = str(text or "")
+    if re.search(r"\b\d{4,5}\s+[A-ZÄÖÜ][\wäöüß.-]+", t):
+        return True
+    return bool(re.search(r"(?i)\b[\wäöüß.-]*(stra(ß|ss)e|str\.|weg|platz|allee|gasse|ring|damm|ufer)\s+\d+\s*[a-z]?\b", t))
 
 
 def auftrag(quelle: str, bitte: str, heute: date | None = None) -> list[dict]:
@@ -147,10 +156,12 @@ def pdf_erstellen(b: dict, papier: dict, name: str, ziel: Path, heute: date | No
     rahmen2 = Frame(25 * mm, unten_frei, B - 45 * mm, H - 40 * mm - unten_frei, id="f", leftPadding=0, rightPadding=0, topPadding=0)
     doc.addPageTemplates([PageTemplate("erste", [rahmen1], onPage=erste_seite, autoNextPageTemplate="folge"),
                           PageTemplate("folge", [rahmen2], onPage=folgeseite)])
+    from .meine_angaben import gruss_bereinigen
+    text = gruss_bereinigen(b.get("text") or "", name)     # Name unter dem Gruß kommt IMMER aus „Meine Angaben“ (0.1.13)
     inhalt = []
     if b.get("betreff"):
         inhalt.append(Paragraph(luecke(b["betreff"]), fett))
-    for absatz in re.split(r"\n\s*\n", str(b.get("text") or "").strip()):
+    for absatz in re.split(r"\n\s*\n", text.strip()):
         inhalt.append(Paragraph(luecke(absatz).replace("\n", "<br/>"), norm)); inhalt.append(Spacer(1, 3 * mm))
     if name:
         inhalt.append(KeepTogether([Spacer(1, 10 * mm), Paragraph(esc(name), norm)]))

@@ -63,7 +63,7 @@ def test_papierkorb_ohne_erlaubnis_deutsch(monkeypatch):
 
 
 def test_word_fehler_raeumt_pdf_weg_und_meldet(tmp_path, monkeypatch):
-    """Peter 21.12.: PDF geschrieben, Word scheiterte still → je Klick eine neue PDF-Kopie. Jetzt: nichts Halbes, Meldung mit Grund."""
+    """21.12.: PDF geschrieben, Word scheiterte still → je Klick eine neue PDF-Kopie. Jetzt: nichts Halbes, Meldung mit Grund."""
     def kaputt(*a, **k):
         raise KeyError("default.docx")
     monkeypatch.setattr(ausgabe, "docx_erstellen", kaputt)

@@ -222,6 +222,16 @@ class Ablage:
         self._warte_nacht: list[tuple[dict, Path]] = []
         self._durchsehen_laeuft = False
 
+    def eigene(self) -> list[str]:
+        """Eigene Firma und eigener Name aus „Meine Angaben“ (0.1.13) — beim Lesen nie als Partner."""
+        try:
+            from .einstellungen import laden
+            from .meine_angaben import angaben, anzeigename, listenname
+            a = angaben(laden())
+            return [x for x in (a["firma"], anzeigename(a), listenname(a)) if x]
+        except Exception:  # noqa: BLE001
+            return []
+
     # ---------- Protokoll (0.1.7, Peter 19.12.: „wo sehe ich, ob im Hintergrund gelesen wird“) ----------
     def melden(self, text: str) -> None:
         """Meldung an die Oberfläche UND ins Protokoll der Ablage (Datei protokoll.json, die jüngsten 300) — Dienst und Fenster
@@ -396,7 +406,7 @@ class Ablage:
                 self.melden(f"Modell nicht bereit ({ex}) — erkenne ohne Modell.")
         e = self.z.einstellung()
         basis = pfad_aufloesen(e["ziel_basis"])
-        erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis)
+        erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis, eigene=self.eigene())
         if art_vorgabe:                                  # Anhang einer Werbe-Mail → mit in „Werbung“ (Peter 20.12.)
             erk = {**erk, "art": art_vorgabe, "ziel": "", "wie": f"Anhang einer {art_vorgabe}-Mail"}
         if absender_vorgabe:                             # PDF einer Mail: Absender aus dem Mailkopf, nicht vom Lesen (Peter 20.12.:
@@ -505,7 +515,8 @@ class Ablage:
             try:
                 mailablage.mail_pdf(m, mail_pdf_pfad)
                 eng = self.modell_holen()
-                vorab, _ = erkennen(mail_pdf_pfad, eng.json_fragen if eng else None, self.ocr, pfad_aufloesen(self.z.einstellung()["ziel_basis"]))
+                vorab, _ = erkennen(mail_pdf_pfad, eng.json_fragen if eng else None, self.ocr, pfad_aufloesen(self.z.einstellung()["ziel_basis"]),
+                                    eigene=self.eigene())
                 if vorab.get("art") == "Werbung":
                     art_vorgabe = "Werbung"
             except Exception:  # noqa: BLE001

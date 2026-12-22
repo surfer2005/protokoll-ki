@@ -1,4 +1,4 @@
-"""Knöpfe, die bis 21.12. keine eigene Prüfung hatten (Peter: „bitte das Programm endlich sauber prüfen“): je Knopf wird der echte
+"""Knöpfe, die bis 21.12. keine eigene Prüfung hatten („bitte das Programm endlich sauber prüfen“): je Knopf wird der echte
 Klick-Weg der Seite aufgerufen (Dialoge beantwortet) und geprüft, dass das ERGEBNIS eintritt — nicht nur, dass nichts abstürzt.
 Läuft auch in der gebauten Mac-App (`Protokoll KI --tests`)."""
 import pytest
@@ -32,9 +32,15 @@ def test_namensliste_neu_excel_entfernen(fenster, tmp_path):
     x = tmp_path / "namen.xlsx"; wb.save(x)
     antw["datei"].append(str(x)); n.excel()
     assert "1 neu" in n.meldung.text() and {e["name"] for e in f.werkbank.namen.alle()} == {"Muster, Max", "Probe, Paula"}
-    zeile = [n.tab.item(i, 0).text() for i in range(n.tab.rowCount())].index("Probe, Paula")
-    n.tab.setCurrentCell(zeile, 0); n.weg()
+    # 0.1.13: getrennte Spalten, Papierkorb je Zeile (mit Rückfrage)
+    zeile = [n.tab.item(i, 1).text() for i in range(n.tab.rowCount())].index("Probe")
+    assert n.tab.item(zeile, 2).text() == "Paula"
+    n.tab.cellWidget(zeile, 6).click()
     assert [e["name"] for e in f.werkbank.namen.alle()] == ["Muster, Max"]
+    # Name leeren → Rückfrage „löschen?“ (hier: ja)
+    z = [n.tab.item(i, 1).text() for i in range(n.tab.rowCount())].index("Muster")
+    n.tab.item(z, 2).setText(""); n.tab.item(z, 1).setText("")
+    assert f.werkbank.namen.alle() == []
 
 
 def test_ablage_eingang_anlegen_und_protokoll_verlauf_loeschen(fenster, tmp_path):

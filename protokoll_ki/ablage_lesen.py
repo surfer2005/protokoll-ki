@@ -177,8 +177,76 @@ def unterordner(basis: Path, tiefe: int = 3, grenze: int = 200) -> list[str]:
     return raus
 
 
-def erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None) -> tuple[dict, str]:
-    """→ (Erkennung, Text). Ohne Modell (json_fragen None oder Fehler) die vorsichtige Erkennung."""
+SICHER_AB = 80                   # wie ablage.SCHWELLE: darunter gilt die KI als unsicher
+_DATEIWORT_WEG = {"sepa", "mandat", "lastschrift", "rechnung", "gutschrift", "vertrag", "angebot", "auftrag", "lieferschein", "brief",
+                  "kopie", "scan", "dokument", "anlage", "beleg", "protokoll", "kuendigung", "kündigung", "mahnung", "bestellung",
+                  "quittung", "antrag", "formular", "unterschrieben", "neu", "alt", "final", "entwurf", "img", "image", "pdf", "besprechung", "notiz", "termin", "unterlagen", "info"}
+
+
+def _falten(t: str) -> str:
+    t = str(t or "").lower()
+    for a, b in (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss")):
+        t = t.replace(a, b)
+    t = re.sub(r"\b(gmbh|ag|kg|ohg|ug|e\.?\s?v\.?|mbh|co|haftungsbeschraenkt)\b", " ", t)
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def ist_eigen(absender: str, eigene: list[str]) -> bool:
+    """Ist der erkannte Absender die eigene Firma bzw. man selbst (aus „Meine Angaben“)? Dann ist er nie der Partner."""
+    a = _falten(absender)
+    if not a:
+        return False
+    for e in eigene or []:
+        f = _falten(e)
+        if f and (a == f or (len(f) >= 6 and (f in a or a in f))):
+            return True
+    return False
+
+
+def name_aus_dateiname(pfad) -> str:
+    """Partner aus dem Dateinamen, z. B. „Sepa Max LP 618 XY.pdf“ → „Max“: Wörter ohne Ziffern, ab 3 Buchstaben, groß geschrieben,
+    keine Dokumentart. Mehrere solche Wörter → zusammen (höchstens drei)."""
+    stamm = Path(str(pfad)).stem
+    woerter = [w for w in re.split(r"[\s_\-.,()]+", stamm) if w]
+    raus = []
+    for w in woerter:
+        if re.search(r"\d", w) or len(w) < 3 or w.lower() in _DATEIWORT_WEG:
+            continue
+        if not w[0].isupper() or (w.isupper() and len(w) <= 3):
+            continue
+        raus.append(w)
+    return " ".join(raus[:3])
+
+
+def absender_pruefen(erk: dict, pfad, eigene: list[str] | None = None) -> dict:
+    """Nach dem Lesen (0.1.13): die eigene Firma ist nie der Partner; ist die KI unsicher oder der Absender unbekannt, zählt ein Name
+    aus dem Dateinamen."""
+    e = dict(erk)
+    ab = str(e.get("absender") or "").strip()
+    eigen = ist_eigen(ab, eigene or [])
+    aus_datei = name_aus_dateiname(pfad)
+    if aus_datei and ist_eigen(aus_datei, eigene or []):
+        aus_datei = ""
+    unsicher = int(e.get("sicher") or 0) < SICHER_AB or ab in ("", "?")
+    if eigen or (unsicher and aus_datei):
+        if aus_datei:
+            e["absender"] = aus_datei
+            e["wie"] = (e.get("wie") or "") + (" · eigene Firma ist nicht der Partner" if eigen else "") + f" · Partner aus dem Dateinamen: {aus_datei}"
+        else:
+            e["absender"] = "?"
+            e["sicher"] = min(int(e.get("sicher") or 0), 50)
+            e["wie"] = (e.get("wie") or "") + " · eigene Firma ist nicht der Partner"
+    return e
+
+
+def erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None, eigene: list[str] | None = None) -> tuple[dict, str]:
+    """→ (Erkennung, Text). Ohne Modell (json_fragen None oder Fehler) die vorsichtige Erkennung. eigene = Firma/Name aus „Meine
+    Angaben“ — nie als Partner (absender_pruefen)."""
+    erk, text = _erkennen(pfad, json_fragen, ocr, ziel_basis)
+    return absender_pruefen(erk, pfad, eigene), text
+
+
+def _erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None) -> tuple[dict, str]:
     text = text_lesen(pfad, ocr)
     if not text.strip():
         return ({"art": "?", "absender": "?", "datum": "?", "nummer": "", "betrag": "", "sicher": 20,

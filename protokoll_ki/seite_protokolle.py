@@ -599,18 +599,19 @@ class NeuesProtokoll(QWidget):
 
     def _freigeben(self):
         self.editor._speichern()
-        wer = (self.cfg_holen().get("verfasser") or "").strip()
+        wer = self.wb.verfasser()
         if not wer:
-            QMessageBox.information(self, "Freigeben", "Bitte zuerst unter Einstellungen → Protokolle deinen Namen eintragen (für den Stempel)."); return
+            QMessageBox.information(self, "Freigeben", "Bitte zuerst unter Einstellungen → Allgemein → Meine Angaben deinen Namen eintragen "
+                                    "(für den Stempel)."); return
         try:
             self.p = self.wb.freigeben(self.p["id"], wer)
         except LueckenFehler as ex:
             QMessageBox.information(self, "Freigeben", str(ex)); return
         except ausgabe.SpeicherFehler as ex:
             QMessageBox.warning(self, "Speichern", f"Freigegeben, aber nicht gespeichert: {ex}\n\nDanach über „Im Finder zeigen“ die Dateien erneut erzeugen."); self.p = self.wb.protokolle.laden(self.p["id"])
-        except Exception as ex:  # noqa: BLE001 — Freigeben darf nie still scheitern (Peter 21.12.)
-            import logging
-            logging.getLogger("protokoll_ki").exception("Freigeben fehlgeschlagen")
+        except Exception as ex:  # noqa: BLE001 — Freigeben darf nie still scheitern (21.12.)
+            from . import fehlerprotokoll
+            fehlerprotokoll.ausnahme("Freigeben", ex)
             QMessageBox.warning(self, "Freigeben", f"Freigeben hat nicht geklappt: {type(ex).__name__}: {ex}")
             self.p = self.wb.protokolle.laden(self.p["id"]) or self.p
             if self.p.get("stand") != "freigegeben":

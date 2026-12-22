@@ -37,6 +37,7 @@ class EinstellungenSeite(QWidget):
     zugang_geaendert = Signal()
     dienst_geaendert = Signal(bool)
     modell_geaendert = Signal()
+    angaben_geaendert = Signal()            # „Meine Angaben“ geändert → Begrüßung + Ich-Eintrag der Namensliste nachziehen
     _update_stand = Signal(str, str)          # (Zustand, Text) aus dem Faden der Update-Suche
 
     def __init__(self, cfg: dict, speichern, zugang, modellliste, chat_einstellungen_neu=lambda: None):
@@ -62,54 +63,49 @@ class EinstellungenSeite(QWidget):
     # ---------- Protokolle ----------
     def _protokolle(self) -> QWidget:
         w = QWidget(); v = QVBoxLayout(w)
-        k, kv = karte("Du")
-        f = QFormLayout()
-        self.verfasser = QLineEdit(self.cfg.get("verfasser", "")); self.verfasser.setPlaceholderText("z. B. Paula Probe")
-        self.verfasser.editingFinished.connect(lambda: self._setzen(verfasser=self.verfasser.text().strip()))
-        self.ich = QLineEdit(self.cfg.get("verfasser_namensliste", "")); self.ich.setPlaceholderText("so, wie du in der Namensliste stehst: Probe, Paula")
-        self.ich.editingFinished.connect(lambda: self._setzen(verfasser_namensliste=self.ich.text().strip()))
-        f.addRow("Name (Stempel, Gruß)", self.verfasser); f.addRow("Ich in der Namensliste", self.ich)
-        kv.addLayout(f); kv.addWidget(leise("Der Name steht im Stempel der Freigabe („FREIGEGEBEN · Datum · Name“) und unter dem Versandtext."))
-        v.addWidget(k)
         b = {**ausgabe.VORGABE_BRIEF, **(self.cfg.get("brief") or {})}
         k, kv = karte("Briefpapier")
+        kv.addWidget(leise("Firma, Absenderzeile, Telefon, E-Mail und dein Name (Stempel, Gruß) kommen aus Einstellungen → Allgemein → "
+                           "Meine Angaben."))
+        aussen = QHBoxLayout(); felder = QVBoxLayout()
         h = QHBoxLayout()
         links = QVBoxLayout(); links.addWidget(leise("Logo (PNG oder JPG – oben rechts)"))
         self.logo_vorschau = QLabel(); self.logo_vorschau.setFixedHeight(64); links.addWidget(self.logo_vorschau)
         z = QHBoxLayout(); lw = QPushButton("Logo wählen …"); lw.clicked.connect(self._logo); weg = QPushButton("Entfernen")
         weg.clicked.connect(lambda: (self._unter("brief", logo=""), self._logo_zeigen())); z.addWidget(lw); z.addWidget(weg); z.addStretch(); links.addLayout(z)
-        self.logo_text = QLineEdit(b.get("logo_text", "")); self.logo_text.setPlaceholderText("Text statt Logo, z. B. BSB")
+        self.logo_text = QLineEdit(b.get("logo_text", "")); self.logo_text.setPlaceholderText("Text statt Logo, z. B. ein Kürzel")
         self.logo_text.editingFinished.connect(lambda: (self._unter("brief", logo_text=self.logo_text.text().strip()), self._logo_zeigen()))
         links.addWidget(self.logo_text)
         rechts = QVBoxLayout()
-        self.firma = QLineEdit(b.get("firma", "")); self.firma.editingFinished.connect(lambda: self._unter("brief", firma=self.firma.text().strip()))
-        rechts.addWidget(QLabel("Firma (Absenderzeile)")); rechts.addWidget(self.firma)
         rechts.addWidget(leise("Farbe der Tabellenköpfe"))
         fz = QHBoxLayout(); self.farb_knoepfe = {}
         for c in ausgabe.FARBEN:
             kn = QToolButton(); kn.setFixedSize(28, 28); kn.setCheckable(True); kn.setToolTip(f"Farbe {c}")
             kn.setStyleSheet(f"QToolButton {{ background:{c}; border-radius:14px; border:2px solid transparent; }} QToolButton:checked {{ border:3px solid {farbe('text')}; }}")
             kn.clicked.connect(lambda _=False, c=c: self._farbe(c)); fz.addWidget(kn); self.farb_knoepfe[c] = kn
-        fz.addStretch(); rechts.addLayout(fz)
-        h.addLayout(links, 1); h.addSpacing(20); h.addLayout(rechts, 1); kv.addLayout(h)
-        kv.addWidget(QLabel("Fußzeile (jede Zeile eine Zeile im Dokument)"))
+        fz.addStretch(); rechts.addLayout(fz); rechts.addStretch()
+        h.addLayout(links, 1); h.addSpacing(20); h.addLayout(rechts, 1); felder.addLayout(h)
+        felder.addWidget(QLabel("Fußzeile (jede Zeile eine Zeile im Dokument)"))
         self.fuss = QPlainTextEdit(b.get("fuss", "")); self.fuss.setMaximumHeight(80)
-        self.fuss.textChanged.connect(lambda: self._unter("brief", fuss=self.fuss.toPlainText()))
-        kv.addWidget(self.fuss)
-        # Für Briefe (Chat „Brief schreiben“, Peter 21.12.): Absenderzeile über der Anschrift, Informationen neben/unter der Anschrift
-        kv.addWidget(QLabel("<b>Für Briefe</b>"))
-        kv.addWidget(QLabel("Absenderzeile über der Anschrift (klein, z. B. Firma · Straße · PLZ Ort)"))
-        self.absender = QLineEdit(b.get("absender", "")); self.absender.setPlaceholderText("leer = die Firma von oben")
-        self.absender.editingFinished.connect(lambda: self._unter("brief", absender=self.absender.text().strip())); kv.addWidget(self.absender)
-        kv.addWidget(QLabel("Informationen (jede Zeile eine Zeile, z. B. Telefon, E-Mail; Datum und Ansprechpartner setzt die App)"))
-        self.infos = QPlainTextEdit(b.get("infos", "")); self.infos.setMaximumHeight(70)
-        self.infos.textChanged.connect(lambda: self._unter("brief", infos=self.infos.toPlainText())); kv.addWidget(self.infos)
-        zi = QHBoxLayout(); zi.addWidget(QLabel("Informationen stehen"))
+        self.fuss.textChanged.connect(lambda: (self._unter("brief", fuss=self.fuss.toPlainText()), self.papier_vorschau.neu()))
+        felder.addWidget(self.fuss)
+        zi = QHBoxLayout(); zi.addWidget(QLabel("Telefon/E-Mail im Brief stehen"))
         self.infos_seite = QComboBox(); self.infos_seite.addItem("rechts neben der Anschrift (DIN 5008)", "rechts")
         self.infos_seite.addItem("links unter der Anschrift", "links")
         self.infos_seite.setCurrentIndex(1 if b.get("infos_seite") == "links" else 0)
-        self.infos_seite.activated.connect(lambda _i: self._unter("brief", infos_seite=self.infos_seite.currentData()))
-        zi.addWidget(self.infos_seite); zi.addStretch(); kv.addLayout(zi)
+        self.infos_seite.activated.connect(lambda _i: (self._unter("brief", infos_seite=self.infos_seite.currentData()), self.papier_vorschau.neu()))
+        zi.addWidget(self.infos_seite); zi.addStretch(); felder.addLayout(zi); felder.addStretch()
+        # Vorschau (0.1.13): kleine A4-Seite mit einem Beispielbrief — zeigt sofort, was eingestellt ist
+        from .briefvorschau import BEISPIEL, BriefVorschau
+        from .werkbank import brief_aus
+
+        def _vorschau_holen():
+            from .meine_angaben import angaben, anzeigename
+            return BEISPIEL, brief_aus(self.cfg), anzeigename(angaben(self.cfg))
+        self.papier_vorschau = BriefVorschau(_vorschau_holen, 260)
+        rv = QVBoxLayout(); rv.addWidget(leise("Vorschau")); rv.addWidget(self.papier_vorschau); rv.addStretch()
+        aussen.addLayout(felder, 1); aussen.addSpacing(16); aussen.addLayout(rv)
+        kv.addLayout(aussen)
         v.addWidget(k)
         s = {"ort": "lokal", "pfad": ausgabe.ORTE["lokal"][1], "pdf": True, "docx": True, **(self.cfg.get("speichern") or {})}
         k, kv = karte("Speichern")
@@ -156,6 +152,8 @@ class EinstellungenSeite(QWidget):
         else:
             self.logo_vorschau.setText(f"<b style='font-size:22px;color:{b.get('farbe') or ausgabe.FARBEN[0]}'>{b.get('logo_text') or ''}</b> "
                                        f"<span style='color:{farbe('leise')}'>Platzhalter</span>")
+        if hasattr(self, "papier_vorschau"):
+            self.papier_vorschau.neu()
 
     def _farbe(self, c):
         self._unter("brief", farbe=c); self._farbe_zeigen(); self._logo_zeigen()
@@ -420,6 +418,22 @@ class EinstellungenSeite(QWidget):
 
     def _allgemein(self) -> QWidget:
         w = QWidget(); v = QVBoxLayout(w)
+        # Meine Angaben (0.1.13): EIN Ort für den App-Benutzer — daraus Absenderzeile, Telefon/E-Mail im Brief, Gruß, Ansprechpartner,
+        # Freigabe-Stempel, Begrüßung in der Seitenleiste und der eigene Eintrag „Ich“ in der Namensliste
+        from . import meine_angaben as ma
+        k, kv = karte("Meine Angaben")
+        self.meine_karte = k
+        a = ma.angaben(self.cfg)
+        f = QFormLayout(); self.angaben_felder = {}
+        for key in ma.FELDER:
+            e = QLineEdit(a.get(key, "")); e.editingFinished.connect(self._angaben_speichern)
+            if key in ("plz",):
+                e.setMaximumWidth(110)
+            self.angaben_felder[key] = e; f.addRow(ma.NAMEN[key], e)
+        kv.addLayout(f)
+        kv.addWidget(leise("Daraus kommen automatisch: Absenderzeile, Telefon und E-Mail im Brief, Gruß und Ansprechpartner, der Stempel "
+                           "beim Freigeben („FREIGEGEBEN · Datum · Name“) und dein Eintrag „Ich“ in der Namensliste."))
+        v.addWidget(k)
         # Version (0.1.8): neue Fassung nur auf Knopfdruck suchen und selbst einspielen (aktualisieren.py)
         from . import __version__
         k, kv = karte("Version")
@@ -466,9 +480,47 @@ class EinstellungenSeite(QWidget):
         self.netz.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); self.netz.setMaximumHeight(220)
         kv.addWidget(self.netz)
         kv.addWidget(leise("Jede Verbindung wird protokolliert, nichts wird verhindert – damit man es jederzeit nachweisen kann."))
+        v.addWidget(k)
+        # Fehler (0.1.13): unerwartete Fehler der App zum Kopieren — „bitte nie still scheitern“
+        from . import fehlerprotokoll
+        k, kv = karte("Fehler")
+        self.fehler_text = QPlainTextEdit(); self.fehler_text.setReadOnly(True); self.fehler_text.setMaximumHeight(180)
+        kv.addWidget(self.fehler_text)
+        z = QHBoxLayout()
+        kopieren = QPushButton("Kopieren"); kopieren.clicked.connect(self._fehler_kopieren)
+        leer = QPushButton("Leeren"); leer.clicked.connect(lambda: (fehlerprotokoll.leeren(), self.fehler_zeigen()))
+        z.addWidget(kopieren); z.addWidget(leer); z.addStretch(); kv.addLayout(z)
+        self.fehler_hinweis = leise("Hier stehen die letzten unerwarteten Fehler der App. „Kopieren“ legt alles in die Zwischenablage – "
+                                    "zum Einfügen in eine Nachricht. Kennwörter stehen nicht darin.")
+        kv.addWidget(self.fehler_hinweis)
         v.addWidget(k); v.addStretch()
+        self.fehler_zeigen()
         self._dienst_text()
         return w
+
+    def fehler_zeigen(self):
+        from . import fehlerprotokoll
+        l = fehlerprotokoll.liste()
+        self.fehler_text.setPlainText("Keine Fehler aufgezeichnet." if not l else
+                                      "\n".join(f"{e.get('zeit')} · {e.get('wo')}: {(e.get('text') or '').strip().splitlines()[-1] if (e.get('text') or '').strip() else ''}"
+                                                for e in reversed(l)))
+
+    def _fehler_kopieren(self):
+        from PySide6.QtWidgets import QApplication
+        from . import fehlerprotokoll
+        QApplication.clipboard().setText(fehlerprotokoll.als_text())
+        self.fehler_hinweis.setText("In die Zwischenablage kopiert – jetzt in eine Nachricht einfügen (⌘V).")
+
+    def _angaben_speichern(self):
+        from . import meine_angaben as ma
+        neu = {k: e.text().strip() for k, e in self.angaben_felder.items()}
+        if neu == ma.angaben(self.cfg):
+            return
+        self.cfg["ich"] = neu; self.cfg["ich_uebernommen"] = True
+        ma.abgeleitet_setzen(self.cfg); self.speichern(self.cfg)
+        if hasattr(self, "papier_vorschau"):
+            self.papier_vorschau.neu()
+        self.angaben_geaendert.emit()
 
     def _dienst_text(self):
         self.dienst_text.setText(
@@ -509,4 +561,9 @@ class EinstellungenSeite(QWidget):
                 self.netz.setItem(i, j, it)
 
     def showEvent(self, e):
-        self.browser_zeichnen(); self.netz_zeichnen(); self.modelle_fuellen(); super().showEvent(e)
+        self.browser_zeichnen(); self.netz_zeichnen(); self.modelle_fuellen(); self.fehler_zeigen(); super().showEvent(e)
+
+    def meine_angaben_zeigen(self):
+        """Reiter Allgemein öffnen und zu „Meine Angaben“ (Klick auf die Begrüßung in der Seitenleiste)."""
+        self.reiter.setCurrentIndex(0)
+        self.angaben_felder["nachname"].setFocus()
