@@ -422,15 +422,46 @@ def main():
         wurzel = _P(getattr(sys, "_MEIPASS", _P(__file__).resolve().parents[1]))
         sys.exit(pytest.main([str(wurzel / "tests"), "-q", "-p", "no:cacheprovider", "-p", "no:timeout", "--rootdir", str(wurzel)]))
     if "--freigabe-pruefen" in sys.argv:           # Bau-Prüfung (21.12.): Freigeben → PDF/Word im Speicherort → Versand mit Anhang
+        # 0.1.13: nie stumm — jede Zeile sofort ausgeben, bei Absturz den Stapel (faulthandler), bei Fehler die Ursache
+        import faulthandler
+        import traceback as _tb
+        for strom in (sys.stdout, sys.stderr):
+            try:
+                strom.reconfigure(line_buffering=True)
+            except Exception:  # noqa: BLE001
+                pass
+        faulthandler.enable(all_threads=True)
         i = sys.argv.index("--freigabe-pruefen")
         ziel = sys.argv[i + 1] if i + 1 < len(sys.argv) else "bilder-freigabe"
-        app = QApplication(sys.argv[:1])
-        f = Fenster(); f.resize(1440, 900); f.show()
-        from .pruefung_freigabe import pruefen
-        from pathlib import Path as _P
+        print("Freigabe-Prüfung: Start", __version__, flush=True)
         ergebnis = []
-        QTimer.singleShot(1500, lambda: (ergebnis.append(pruefen(app, f, _P(ziel))), f.beenden()))
+        try:
+            app = QApplication(sys.argv[:1])
+            f = Fenster(); f.resize(1440, 900); f.show()
+            print("Freigabe-Prüfung: Fenster da", flush=True)
+            from .pruefung_freigabe import pruefen
+            from pathlib import Path as _P
+        except BaseException:  # noqa: BLE001
+            print("Freigabe-Prüfung: FEHLER beim Start", flush=True); _tb.print_exc(file=sys.stdout); sys.stdout.flush(); sys.exit(1)
+
+        def lauf():
+            try:
+                ergebnis.append(pruefen(app, f, _P(ziel)))
+            except BaseException:  # noqa: BLE001
+                print("Freigabe-Prüfung: FEHLER (Ausnahme)", flush=True); _tb.print_exc(file=sys.stdout); ergebnis.append(False)
+            finally:
+                try:
+                    f.beenden()
+                except BaseException:  # noqa: BLE001
+                    print("Freigabe-Prüfung: FEHLER beim Beenden", flush=True); _tb.print_exc(file=sys.stdout)
+                app.quit()
+        QTimer.singleShot(1500, lauf)
         app.exec()
+        if not ergebnis:
+            print("Freigabe-Prüfung: FEHLER – Programm endete, bevor die Prüfung lief", flush=True)
+        elif not ergebnis[0]:
+            print("Freigabe-Prüfung: FEHLER (siehe oben)", flush=True)
+        sys.stdout.flush()
         sys.exit(0 if ergebnis and ergebnis[0] else 1)
     if "--update-pruefen" in sys.argv:             # Bau-Prüfung (Peter 19.12.): erreicht „Nach neuer Version suchen“ GitHub in der FERTIGEN App?
         from .aktualisieren import neueste

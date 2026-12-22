@@ -94,7 +94,12 @@ jobs:
         env:
           PROTOKOLL_KI_ORDNER: ${{ runner.temp }}/protokoll-ki-freigabe
         run: |
-          "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --freigabe-pruefen bilder-freigabe 2>&1 | tee freigabe.log
+          set +e
+          PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1 "dist/Protokoll KI.app/Contents/MacOS/Protokoll KI" --freigabe-pruefen bilder-freigabe > freigabe.log 2>&1
+          CODE=$?
+          set -e
+          cat freigabe.log
+          echo "Rückgabewert der App: $CODE"
           grep -q "Freigabe-Prüfung: ok" freigabe.log
           ls -la ~/Documents/Protokolle
       - uses: actions/upload-artifact@v4
