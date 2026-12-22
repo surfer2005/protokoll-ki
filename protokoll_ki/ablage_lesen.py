@@ -124,7 +124,13 @@ def anweisung(ordner: list[str]) -> str:
 
 def ki_erkennen(text: str, json_fragen, ordner: list[str]) -> dict:
     """json_fragen(system, text) → Antwort des Modells (engine.Engine.json_fragen)."""
-    roh = json_fragen(anweisung(ordner), "Dokumenttext:\n" + str(text or "")[:MAX_TEXT])
+    text = str(text or "").replace("\x00", " ").encode("utf-8", "ignore").decode("utf-8")     # halbe Sonderzeichen lehnt das Modell ab
+    try:
+        roh = json_fragen(anweisung(ordner), "Dokumenttext:\n" + text[:MAX_TEXT])
+    except Exception:  # noqa: BLE001 — 0.1.15: ein zweiter, kurzer Anlauf (weniger Text, wenige Ordner), bevor nur feste Muster gelten
+        import time
+        time.sleep(2)
+        roh = json_fragen(anweisung(ordner[:15]), "Dokumenttext:\n" + text[:2000])
     d = json_finden(roh) or {}
     art = str(d.get("art") or "?").strip()
     if art not in ARTEN:
@@ -142,6 +148,20 @@ def ki_erkennen(text: str, json_fragen, ordner: list[str]) -> dict:
             "nummer": str(d.get("nummer") or "").strip().strip("?"), "betrag": str(d.get("betrag") or "").strip().strip("?"),
             "sicher": sicher, "wie": "KI: " + str(d.get("wie") or "Inhalt gelesen")[:140], "ziel": ziel,
             "frist": frist_datum(d.get("frist"))}
+
+
+def grund_lesbar(ex: BaseException) -> str:
+    """Grund in einem Satz (vorher stand nur „EngineFehler“ da)."""
+    t = str(ex)
+    if re.search(r"(?i)memory|speicher|compute error|failed to decode|kIOGPU", t):
+        return "zu wenig Arbeitsspeicher auf dem Mac"
+    if re.search(r"(?i)loading model|\(503\)", t):
+        return "es wird noch geladen"
+    if re.search(r"(?i)context|exceed", t):
+        return "der Text ist zu lang"
+    if "antwortet nicht" in t or "beendet" in t:
+        return "das Rechenprogramm läuft nicht"
+    return re.sub(r"\s+", " ", t)[:140] or ex.__class__.__name__
 
 
 def frist_datum(roh) -> str:
@@ -180,7 +200,8 @@ def unterordner(basis: Path, tiefe: int = 3, grenze: int = 200) -> list[str]:
 SICHER_AB = 80                   # wie ablage.SCHWELLE: darunter gilt die KI als unsicher
 _DATEIWORT_WEG = {"sepa", "mandat", "lastschrift", "rechnung", "gutschrift", "vertrag", "angebot", "auftrag", "lieferschein", "brief",
                   "kopie", "scan", "dokument", "anlage", "beleg", "protokoll", "kuendigung", "kündigung", "mahnung", "bestellung",
-                  "quittung", "antrag", "formular", "unterschrieben", "neu", "alt", "final", "entwurf", "img", "image", "pdf", "besprechung", "notiz", "termin", "unterlagen", "info"}
+                  "quittung", "antrag", "formular", "unterschrieben", "neu", "alt", "final", "entwurf", "img", "image", "pdf", "besprechung", "notiz", "termin", "unterlagen", "info",
+                  "gescannt", "gescanntes", "gescannte", "foto", "bild", "datei", "seite", "document", "scanned"}
 
 
 def _falten(t: str) -> str:
@@ -256,7 +277,10 @@ def _erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = 
             return ki_erkennen(text, json_fragen, unterordner(ziel_basis) if ziel_basis else []), text
         except Exception as ex:  # noqa: BLE001
             e = regeln_erkennen(text)
-            e["wie"] += f" (Modell: {ex.__class__.__name__})"
+            from .fehlerprotokoll import ausnahme
+            ausnahme(f"Ablage: {Path(pfad).name}", ex)
+            e["wie"] = f"Das Modell hat nicht geantwortet – {grund_lesbar(ex)}. Nur feste Muster, bitte „Noch einmal lesen“ oder selbst zuordnen"
+            e["modell_fehlt"] = True
             return e, text
     return regeln_erkennen(text), text
 

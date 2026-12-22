@@ -26,7 +26,58 @@ def brief_aus(cfg: dict) -> dict:
 def speicher_aus(cfg: dict) -> dict:
     s = {"ort": "lokal", "pfad": ausgabe.ORTE["lokal"][1], "pdf": True, "docx": True}
     s.update(cfg.get("speichern") or {})
+    if s["ort"] == "ablage":
+        basis = ablage_basis()
+        s["pfad"] = str(basis) if basis else ausgabe.ORTE["lokal"][1]
     return s
+
+
+def _ablage_einstellung() -> dict:
+    from .ablage_dienst import Zustand
+    from .einstellungen import ORDNER
+    return Zustand(ORDNER / "ablage").einstellung()
+
+
+def ablage_basis() -> Path | None:
+    """Ordner der Ablage, wenn es ihn gibt."""
+    from .ablage_dienst import pfad_aufloesen
+    try:
+        p = pfad_aufloesen(_ablage_einstellung()["ziel_basis"])
+        return p if p.is_dir() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def ordner_fuer(cfg: dict, art: str, heute=None) -> Path:
+    """Ordner für ein Dokument, das die App schreibt (art „Protokoll“ | „Brief“). Protokolle der App bleiben im Speicherort (oberste
+    Ebene) — getrennt von den Protokollen des Nutzers in der Ablage (22.12.). Briefe kommen in „Briefe“ der Ablage; ohne Ablage oder bei
+    Netzlaufwerk/Cloud nach „Briefe“ neben „Protokolle“. Ort „In der Ablage“ legt beides dorthin. Wirft ausgabe.SpeicherFehler."""
+    from datetime import date
+    from .ablage import ART_ORDNER
+    s = speicher_aus(cfg)
+    basis = ablage_basis() if s["ort"] == "ablage" or (art == "Brief" and s["ort"] == "lokal") else None
+    if basis is not None:
+        d = heute or date.today()
+        regel = (_ablage_einstellung().get("art_ordner") or {}).get(art) or ART_ORDNER[art]
+        teile = [t.replace("{Jahr}", f"{d:%Y}").replace("{Monat}", f"{d:%m}") for t in regel.split("/")]
+        teile = [t for t in teile if t and "{" not in t and t not in (".", "..")]        # {Absender} gibt es bei eigenen nicht
+        return ausgabe.ziel_ordner(str(basis.joinpath(*teile)))
+    p = ausgabe.ziel_ordner(s["pfad"])
+    return briefe_ordner(p) if art == "Brief" else p
+
+
+def briefe_ordner(protokolle: Path) -> Path:
+    """„Briefe“ liegt NEBEN „Protokolle“ (0.1.15 — ein Brief ist kein Protokoll). Heißt der Speicherort anders (z. B. „Dokumente“) oder
+    lässt sich daneben nichts anlegen (oberste Ebene eines Netzlaufwerks), bleibt es ein Unterordner darin."""
+    p = Path(protokolle)
+    if "protokoll" in p.name.lower() and p.parent != p and p.parent != Path("/Volumes"):
+        daneben = p.parent / "Briefe"
+        try:
+            daneben.mkdir(parents=True, exist_ok=True)
+            return daneben
+        except OSError:
+            pass
+    return p / "Briefe"
 
 
 class Werkbank:
@@ -134,7 +185,7 @@ class Werkbank:
             return p
         s = speicher_aus(cfg)
         v = self.vorlagen.holen(p["vorlage"])
-        ordner = ausgabe.ziel_ordner(s["pfad"])
+        ordner = ordner_fuer(cfg, "Protokoll")
         d = ausgabe.speichern(p, v, brief_aus(cfg), ordner, bool(s.get("pdf", True)), bool(s.get("docx", True)))
         return self.protokolle.dateien_merken(p["id"], d)
 

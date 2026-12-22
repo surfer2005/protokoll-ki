@@ -19,6 +19,7 @@ import time
 import zipfile
 from pathlib import Path
 
+import re
 import requests
 
 from . import netzwache, pruefung
@@ -276,6 +277,14 @@ def _ist_llama(pid: int) -> bool:
         return False
 
 
+def _beendet(pid: int) -> bool:
+    """Schon beendet, nur noch nicht vom Elternprozess abgeholt (Zustand Z)? Braucht keinen Speicher mehr — nicht darauf warten."""
+    try:
+        return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5).stdout.strip().startswith("Z")
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def uebrig_gebliebene_beenden(melden=print, port: int = PORT, pid_datei: Path = PID_DATEI) -> None:
     """Ein Rechenprogramm, das nicht zu dieser Engine gehört (z. B. von der vorigen App-Version oder nach Cmd+Q übrig),
     beenden — sonst meldete die App „bereit“ mit dem neuen Modellnamen und rechnete mit dem alten Modell weiter
@@ -295,10 +304,10 @@ def uebrig_gebliebene_beenden(melden=print, port: int = PORT, pid_datei: Path = 
             melden("Altes Rechenprogramm wird beendet …")
             os.kill(pid, signal.SIGTERM)
             for _ in range(50):
-                if not _laeuft(pid):
+                if not _laeuft(pid) or _beendet(pid):
                     break
                 time.sleep(0.2)
-            if _laeuft(pid):
+            if _laeuft(pid) and not _beendet(pid):
                 os.kill(pid, signal.SIGKILL)
     pid_datei.unlink(missing_ok=True)
 
@@ -612,6 +621,8 @@ class Engine:
         if self.proc and self.proc.poll() is None and self.bereit():
             return                                  # läuft schon — und zwar unseres, mit unserem Modell
         uebrig_gebliebene_beenden(self.melden, self.port, self.pid_datei)
+        if self.port == PORT:                       # Fenster geht vor: das Modell des Hintergrunddienstes freigeben, bevor ein zweites
+            uebrig_gebliebene_beenden(self.melden, PORT_CHAT, PID_CHAT)      # lädt (22.12.); der Dienst benutzt danach dieses mit
         server = programm_laden(self.melden, MODELLE[self.modell_key].get("llama_min"))
         MODELL_ORDNER.mkdir(parents=True, exist_ok=True)
         # 0.1.46: llama-server startet mit -m auf geprüfte Dateien (lädt nichts); Offline-Schalter trotzdem (LLAMA_OFFLINE, HF_*)
@@ -703,15 +714,45 @@ class Engine:
         return self._strom(anfrage, zaehler=zaehler, timeout=(10, 1800))
 
 
+    @classmethod
+    def mitbenutzen(cls, modell_key: str, port: int):
+        """Engine auf ein schon laufendes Rechenprogramm dieser App (anderer Prozess) — startet und beendet nichts. Sonst None.
+        0.1.15: Fenster und Hintergrunddienst hatten je ein eigenes Modell geladen; auf einem Mac mit 16 GB reicht das nicht."""
+        e = cls(modell_key, plaetze=1, port=port, pid_datei=ORDNER / "mitbenutzt.pid")
+        e.mitbenutzt = True
+        return e if e.bereit() else None
+
+    def heilen(self) -> None:
+        """Nach „Insufficient Memory“ bleibt llama-server kaputt („backend is in error state … recreate the backend“): jede weitere
+        Frage scheitert sofort, /health meldet trotzdem „ok“ (22.12.). Deshalb beenden und — wenn es unseres ist — neu starten."""
+        self.melden("Zu wenig Arbeitsspeicher – das Modell wird neu geladen …")
+        if getattr(self, "mitbenutzt", False):
+            uebrig_gebliebene_beenden(self.melden, self.port, PID_DATEI)      # das Fenster startet es bei der nächsten Frage neu
+            return
+        with self._start_sperre:
+            self.stoppen()
+        self.starten()
+
     def json_fragen(self, system: str, text: str, max_tokens: int = 300) -> str:
         """Nur Text, Antwort als JSON erzwungen (Reiter „Aufräumen“: Zielordner + Dateiname je Datei)."""
         anfrage = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
                    "max_tokens": max_tokens, "temperature": 0.1, "response_format": {"type": "json_object"}}
         if MODELLE[self.modell_key].get("denken_aus"):
             anfrage["chat_template_kwargs"] = {"enable_thinking": False}
-        r = requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", timeout=900, json=anfrage)
+        try:
+            r = requests.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", timeout=900, json=anfrage)
+        except requests.RequestException as ex:
+            raise EngineFehler(f"Modell antwortet nicht ({ex.__class__.__name__})") from ex
         if r.status_code >= 400:
-            raise EngineFehler(f"Modell: {r.text[:300]}")
+            if kaputt(r.text) and not getattr(self, "_geheilt", False):
+                self._geheilt = True
+                try:
+                    self.heilen()
+                    if not getattr(self, "mitbenutzt", False):
+                        return self.json_fragen(system, text, max_tokens)
+                finally:
+                    self._geheilt = False
+            raise EngineFehler(f"Modell ({r.status_code}): {r.text[:300]}")
         return r.json()["choices"][0]["message"]["content"]
 
     def chat(self, nachrichten: list, max_tokens: int = 1500, temperatur: float = 0.3, beim_schreiben=lambda text: True,
@@ -724,6 +765,16 @@ class Engine:
         return self._strom(anfrage, beim_schreiben, zaehler)
 
     def _strom(self, anfrage: dict, beim_schreiben=lambda text: True, zaehler=None, timeout=(10, 900)) -> tuple[str, int, int]:
+        """Wie `_strom_einmal`; hat das Rechenprogramm einen Speicherfehler, wird es neu gestartet und die Frage EINMAL wiederholt."""
+        try:
+            return self._strom_einmal(anfrage, beim_schreiben, zaehler, timeout)
+        except EngineFehler as ex:
+            if not kaputt(str(ex)):
+                raise
+            self.heilen()
+            return self._strom_einmal(anfrage, beim_schreiben, zaehler, timeout)
+
+    def _strom_einmal(self, anfrage: dict, beim_schreiben=lambda text: True, zaehler=None, timeout=(10, 900)) -> tuple[str, int, int]:
         """Anfrage gestreamt an llama-server. `zaehler(live)` bekommt laufend die Tokens (0.1.30, Peter 02.12.: „wie viel Tokens
         benötigt werden, live sieht man nicht mehr — das war gut, um etwas zu lernen“): {ein, gelesen, aus, je_s} — erst liest das
         Modell die Frage (prompt_progress), dann schreibt es (timings je Token). Ältere llama.cpp ohne diese Felder: gezählt wird
@@ -765,6 +816,30 @@ class Engine:
                 if not beim_schreiben(text):
                     break
         return text, ein or live["ein"], aus or live["aus"]
+
+
+def kaputt(text: str) -> bool:
+    """Fehler, nach dem llama-server nicht mehr rechnet, bis er neu startet (Speicher der Grafikeinheit voll)."""
+    return bool(re.search(r"(?i)compute error|insufficient memory|out ?of ?memory|failed to decode", str(text or "")))
+
+
+def anderes_abwarten(port: int, pid_datei: Path, sekunden: int = 90) -> bool:
+    """Lädt gerade ein anderer Prozess dieser App sein Modell? Dann warten, bis es bereit ist → True (statt ein zweites zu laden)."""
+    ende = time.time() + sekunden
+    while time.time() < ende:
+        try:
+            if requests.get(f"http://127.0.0.1:{port}/health", timeout=2).status_code == 200:
+                return True
+        except requests.RequestException:
+            pass
+        try:
+            pid = int(pid_datei.read_text().strip())
+        except (OSError, ValueError):
+            return False
+        if not (_laeuft(pid) and _ist_llama(pid)):
+            return False
+        time.sleep(1)
+    return False
 
 
 def zaehlen(j: dict, live: dict) -> bool:

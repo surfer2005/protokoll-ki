@@ -211,3 +211,75 @@ def test_update_vergleich_und_neueste():
         {"name": "Protokoll-KI-macOS-0.1.8.zip", "browser_download_url": "z", "size": 5, "digest": "sha256:abc"}]})
     i = akt.neueste(holen=lambda url: roh)
     assert i == {"version": "0.1.8", "zip_url": "z", "sha256": "abc", "groesse": 5, "seite": "u"}
+
+
+def test_modell_fehler_wird_gezeigt_und_noch_einmal_lesen(tmp_path, monkeypatch):
+    """0.1.15: statt „EngineFehler“ der Grund; kurzer zweiter Anlauf; „Noch einmal lesen“ holt die Erkennung nach."""
+    from protokoll_ki import ablage_lesen, fehlerprotokoll
+    from protokoll_ki.engine import EngineFehler
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    notiert = []; monkeypatch.setattr(fehlerprotokoll, "ausnahme", lambda wo, ex, datei=None: notiert.append((wo, str(ex))))
+    fragen = []
+
+    class Modell:
+        kaputt = True
+
+        def json_fragen(self, system, text, max_tokens=300):
+            fragen.append(len(text)); text.encode("utf-8")               # halbe Sonderzeichen sind weg
+            if self.kaputt:
+                raise EngineFehler('Modell (500): {"error":{"message":"Compute error."}}')
+            return '{"art": "Werbung", "absender": "Rose Muster", "datum": "20.11.2024", "sicher": 85, "wie": "Angebote"}'
+    m = Modell(); ein = tmp_path / "ein"; ein.mkdir()
+    a = Ablage(tmp_path / "ablage", modell_holen=lambda: m)
+    e = neuer_eingang("Scan", str(ein)); a.z.set("eingaenge", [e])
+    p = ein / "Gescanntes Dokument.txt"; p.write_text("NEUERÖFFNUNG ANGEBOTE Muster Imbiss\n" * 200, "utf-8")
+    vs = a.verarbeiten(e, p)
+    assert len(fragen) == 2 and fragen[1] < fragen[0] < 6100
+    assert "zu wenig Arbeitsspeicher" in vs["wie"] and "EngineFehler" not in vs["wie"] and "Compute error" in notiert[0][1]
+    assert "Gescanntes" not in vs["name"]
+    m.kaputt = False
+    neu = a.noch_einmal(vs["id"])
+    assert neu["erkennung"]["art"] == "Werbung" and len(a.z.vorschlaege()) == 1
+    assert ablage_lesen.ki_erkennen("a \ud83d b", m.json_fragen, [])["art"] == "Werbung"
+
+
+def test_dienst_benutzt_modell_des_fensters(monkeypatch):
+    from protokoll_ki.engine import Engine
+    monkeypatch.setattr(Engine, "bereit", lambda self: self.port == 4711)
+    assert Engine.mitbenutzen("qwen35-9b", 4711).port == 4711 and Engine.mitbenutzen("qwen35-9b", 4712) is None
+
+
+def test_speicherfehler_startet_modell_neu(monkeypatch):
+    """Protokoll vom 22.12.: nach „Insufficient Memory“ scheitert jede weitere Frage, bis llama-server neu startet."""
+    from protokoll_ki import engine as en
+    e = en.Engine("qwen35-9b", plaetze=1); z = {"kaputt": True, "starts": 0}
+
+    class R:
+        def __init__(self, code, text="", daten=None): self.status_code, self.text, self.daten = code, text, daten
+        def json(self): return self.daten
+    fehler = '{"error":{"code":500,"message":"Compute error.","type":"server_error"}}'
+    monkeypatch.setattr(en.requests, "post", lambda *a, **k: R(500, fehler) if z["kaputt"] else R(200, "", {"choices": [{"message": {"content": "{}"}}]}))
+    monkeypatch.setattr(e, "stoppen", lambda: None)
+
+    def starten(heilt=True):
+        z["starts"] += 1; z["kaputt"] = not heilt
+    monkeypatch.setattr(e, "starten", starten)
+    assert e.json_fragen("s", "t") == "{}" and z["starts"] == 1
+    z["kaputt"] = True; monkeypatch.setattr(e, "starten", lambda: starten(False))
+    with pytest.raises(en.EngineFehler):
+        e.json_fragen("s", "t")
+    assert z["starts"] == 2                                              # genau ein neuer Versuch, keine Schleife
+    # Chat (gestreamt) ebenso
+    laeufe = []
+    monkeypatch.setattr(e, "_strom_einmal", lambda *a: (_ for _ in ()).throw(en.EngineFehler("Modell: Compute error.")) if not laeufe.append(1) and len(laeufe) == 1 else ("Hallo", 1, 1))
+    assert e.chat([{"role": "user", "content": "x"}])[0] == "Hallo" and z["starts"] == 3
+
+
+def test_anderes_modell_abwarten(tmp_path, monkeypatch):
+    from protokoll_ki import engine as en
+    pid = tmp_path / "x.pid"; bereit = iter([500, 500, 200])
+    monkeypatch.setattr(en.time, "sleep", lambda s: None)
+    monkeypatch.setattr(en, "_laeuft", lambda p: True); monkeypatch.setattr(en, "_ist_llama", lambda p: True)
+    monkeypatch.setattr(en.requests, "get", lambda *a, **k: type("R", (), {"status_code": next(bereit)})())
+    pid.write_text("123"); assert en.anderes_abwarten(1, pid) is True
+    bereit = iter([500]); pid.unlink(); assert en.anderes_abwarten(1, pid) is False       # niemand lädt → selbst starten

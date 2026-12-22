@@ -187,6 +187,13 @@ def main_dienst() -> None:
     zustand = {"engine": None, "zuletzt": 0.0}
 
     def modell():
+        from .engine import PID_DATEI, PORT, anderes_abwarten
+        if anderes_abwarten(PORT, PID_DATEI):      # das Fenster hat das Modell schon (oder lädt gerade) → kein zweites in den Arbeitsspeicher
+            mit = Engine.mitbenutzen(laden().get("modell") or cfg.get("modell") or VORGABE_MODELL, PORT)
+            if mit is not None:
+                if zustand["engine"] is not None and zustand["engine"].bereit():
+                    zustand["engine"].stoppen()
+                return mit
         if zustand["engine"] is None:
             zustand["engine"] = Engine(laden().get("modell") or cfg.get("modell") or VORGABE_MODELL, plaetze=1, port=PORT_CHAT, pid_datei=PID_CHAT)
         e = zustand["engine"]
@@ -227,6 +234,10 @@ def main_dienst() -> None:
         if (e is not None and e.bereit() and not e.startet() and not arbeitet
                 and time.time() - zustand["zuletzt"] > LEERLAUF_S):
             e.stoppen()
+        elif e is not None and e.bereit() and not e.startet() and not arbeitet:
+            from .engine import PORT
+            if Engine.mitbenutzen(e.modell_key, PORT) is not None:
+                e.stoppen()                    # Fenster hat inzwischen selbst eins geladen → das eigene freigeben
         leiste.auffrischen()
     t = QTimer(); t.timeout.connect(ruhe); t.start(60_000)
     try:

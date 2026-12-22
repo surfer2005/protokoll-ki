@@ -80,9 +80,9 @@ SO_GEHTS = [
     ("Meine Angaben", "Einstellungen → Allgemein → Meine Angaben (oder oben in der Seitenleiste auf „Guten Tag, …“ klicken): Name, "
                       "Firma, Anschrift, Telefon, E-Mail. Daraus kommen Absenderzeile, Gruß, Ansprechpartner, der Stempel beim Freigeben und "
                       "dein Eintrag „Ich“ in der Namensliste."),
-    ("Brief schreiben", "Im Chat „Brief schreiben“ oder „Schreib einen Brief an … wegen …“. Fehlt die Anschrift, fragt die App zuerst danach, "
+    ("Brief schreiben", "Im Chat „Bitte Brief an … wegen …“ oder „Brief schreiben“. Fehlt die Anschrift, fragt die App zuerst danach, "
                         "dann schreibt die KI Betreff und Text und das Fenster „Brief“ öffnet sich mit Vorschau. „Als PDF auf Briefpapier“ "
-                        "(Logo, Farbe, Fußzeile: Einstellungen → Protokolle → Briefpapier) speichert ihn im Ordner „Briefe“ beim Speicherort."),
+                        "(Logo, Farbe, Fußzeile: Einstellungen → Protokolle → Briefpapier) speichert ihn in der Ablage unter „Briefe“ (Einstellungen → Protokolle → Speichern)."),
     ("Namensliste", "Seite „Namen“: Nachname, Vorname, Funktion, E-Mail, Handy — für Teilnehmer und Empfänger. Löschen über den "
                     "Papierkorb in der Zeile. Excel mit den Spalten Nachname; Vorname; Funktion; E-Mail; Handy übernehmen."),
     ("Fehler", "Geht etwas nicht, steht der Grund in einer Meldung. Unerwartete Fehler stehen unter Einstellungen → Allgemein → „Fehler“ — "

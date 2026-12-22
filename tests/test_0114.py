@@ -40,9 +40,9 @@ def test_infoblock_zwei_spalten(tmp_path):
         s = tp.search(t); r = s.get_next(); assert r, t
         return tp.get_charbox(r[0])                                       # (links, unten, rechts, oben) in pt
 
-    # Werte stehen bündig in einer zweiten Spalte, nicht hinter der Bezeichnung
-    assert abs(lage("+49 176 12345678")[0] - lage("info@beispiel.de")[0]) < 0.5
-    assert lage("+49 176")[0] - lage("Telefon:")[0] > 30
+    # wie Papiervorlage (22.12.): Telefon und E-Mail untereinander ohne Bezeichnung, Datum mit Abstand darunter
+    assert abs(lage("Tel. +49 176 12345678")[0] - lage("info@beispiel.de")[0]) < 1
+    assert "Telefon:" not in tp.get_text_range() and lage("info@beispiel.de")[1] - lage("Datum")[1] > 20
     texte = tp.get_text_range()
     assert "+49(0)" not in texte
 
@@ -62,7 +62,7 @@ def test_schlussabstaende(tmp_path):
     absatz, gruss = unten("ein Absatz"), unten("Mit freundlichen")
     name = unten("Paula Probe", 2)                                       # 1. Treffer: Ansprechpartner im Infoblock
     assert (absatz - gruss) / mm > 8                                      # Leerzeile vor dem Gruß
-    assert 10 < (gruss - name) / mm < 16                                  # Unterschriftsraum ~13 mm
+    assert 7 < (gruss - name) / mm < 10                                   # Unterschriftsraum ~8,6 mm (22.12.)
 
 
 def test_vorschau_scharf_und_gross(app):

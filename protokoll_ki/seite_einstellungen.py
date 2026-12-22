@@ -4,8 +4,8 @@ import shutil
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
+from PySide6.QtCore import QLocale, Qt, Signal
+from PySide6.QtWidgets import (QDoubleSpinBox, QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame,
                                QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
                                QRadioButton, QScrollArea, QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
@@ -31,6 +31,16 @@ def rollen(inhalt: QWidget) -> QScrollArea:
     r = QScrollArea(); r.setWidget(inhalt); r.setWidgetResizable(True); r.setFrameShape(QScrollArea.NoFrame)
     r.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)          # 0.1.14: nichts ragt über den rechten Rand, die Seite bricht um
     return r
+
+
+class MmFeld(QDoubleSpinBox):
+    """Zahlenfeld, das beim Blättern der Seite nicht aus Versehen verstellt wird (Mausrad nur mit Eingabe im Feld)."""
+    def __init__(self):
+        super().__init__(); self.setFocusPolicy(Qt.StrongFocus); self.setFixedWidth(104)
+        self.setLocale(QLocale(QLocale.German, QLocale.Germany))
+
+    def wheelEvent(self, e):
+        super().wheelEvent(e) if self.hasFocus() else e.ignore()
 
 
 class EinstellungenSeite(QWidget):
@@ -106,7 +116,22 @@ class EinstellungenSeite(QWidget):
         self.infos_seite.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon); self.infos_seite.setMinimumContentsLength(18)
         self.infos_seite.setCurrentIndex(1 if b.get("infos_seite") == "links" else 0)
         self.infos_seite.activated.connect(lambda _i: (self._unter("brief", infos_seite=self.infos_seite.currentData()), self.papier_vorschau.neu()))
-        lv.addWidget(self.infos_seite); lv.addStretch()
+        lv.addWidget(self.infos_seite)
+        # Feineinstellung in mm (22.12.): Abstände selbst anpassen, die Vorschau daneben zieht sofort mit
+        from .brief import MASSE
+        lv.addWidget(leise("Abstände im Brief (Millimeter)"))
+        self.masse = {}
+        for key, text in (("links", "Linker Rand"), ("anschrift_tiefer", "Anschrift tiefer (+) oder höher (−)"), ("unterschrift", "Platz zwischen Gruß und Name")):
+            vor, von, bis = MASSE[key]
+            z = QHBoxLayout(); z.setSpacing(8); f = MmFeld(); f.setRange(von, bis); f.setSingleStep(0.5); f.setDecimals(1); f.setSuffix(" mm")
+            try:
+                f.setValue(float(b.get(key, vor)))
+            except (TypeError, ValueError):
+                f.setValue(vor)
+            f.valueChanged.connect(lambda w, key=key: (self._unter("brief", **{key: round(w, 1)}), self.papier_vorschau.neu()))
+            t = QLabel(text); t.setWordWrap(True); z.addWidget(t, 1); z.addWidget(f); lv.addLayout(z); self.masse[key] = f
+        zur = QPushButton("Abstände zurücksetzen"); zur.clicked.connect(lambda: [self.masse[k].setValue(MASSE[k][0]) for k in self.masse])
+        z = QHBoxLayout(); z.addWidget(zur); z.addStretch(); lv.addLayout(z); lv.addStretch()
         reihe.dazu(links, 1)
         # Vorschau: kleines, scharfes Bild der ersten Seite; Klick öffnet sie groß (0.1.14)
         from .briefvorschau import BEISPIEL, BriefVorschau
@@ -121,19 +146,23 @@ class EinstellungenSeite(QWidget):
         reihe.dazu(rechts, 0)
         kv.addWidget(reihe)
         v.addWidget(k)
-        s = {"ort": "lokal", "pfad": ausgabe.ORTE["lokal"][1], "pdf": True, "docx": True, **(self.cfg.get("speichern") or {})}
+        from .werkbank import speicher_aus
+        s = speicher_aus(self.cfg)
         k, kv = karte("Speichern")
         o = QHBoxLayout(); self.ort_knoepfe = {}
         for key, (name, pfad) in ausgabe.ORTE.items():
             r = QRadioButton(f"{name}"); r.setToolTip(pfad); r.setChecked(s["ort"] == key)
             r.toggled.connect(lambda an, key=key: an and self._ort(key)); o.addWidget(r); self.ort_knoepfe[key] = r
         o.addStretch(); kv.addLayout(o)
-        z = QHBoxLayout(); self.pfad = QLineEdit(s["pfad"]); self.pfad.editingFinished.connect(lambda: self._unter("speichern", pfad=self.pfad.text().strip()))
-        wa = QPushButton("Ordner wählen …"); wa.clicked.connect(self._ordner); z.addWidget(QLabel("Ordner")); z.addWidget(self.pfad, 1); z.addWidget(wa)
+        z = QHBoxLayout(); self.pfad = QLineEdit(s["pfad"]); self.pfad.editingFinished.connect(lambda: self.pfad.isModified() and (self.pfad.setModified(False), self._unter("speichern", pfad=self.pfad.text().strip())))
+        wa = QPushButton("Ordner wählen …"); wa.clicked.connect(self._ordner); self.ordner_waehlen = wa
+        self.pfad.setEnabled(s["ort"] != "ablage"); wa.setEnabled(s["ort"] != "ablage"); z.addWidget(QLabel("Ordner")); z.addWidget(self.pfad, 1); z.addWidget(wa)
         kv.addLayout(z)
         z = QHBoxLayout(); self.f_pdf = QCheckBox("PDF"); self.f_pdf.setChecked(s["pdf"]); self.f_docx = QCheckBox("Word (.docx)"); self.f_docx.setChecked(s["docx"])
         self.f_pdf.toggled.connect(lambda an: self._unter("speichern", pdf=an)); self.f_docx.toggled.connect(lambda an: self._unter("speichern", docx=an))
         z.addWidget(self.f_pdf); z.addWidget(self.f_docx); z.addStretch(); kv.addLayout(z)
+        kv.addWidget(leise("Hier liegen die Protokolle, die die App schreibt. Briefe kommen in die Ablage unter „Briefe“ (bei Netzlaufwerk "
+                           "oder Cloud in „Briefe“ neben diesen Ordner)."))
         kv.addWidget(leise("Cloud: Die App schreibt in den Ordner, den iCloud/OneDrive auf dem Mac einbindet – der Abgleich läuft über deren App. "
                            "Netzlaufwerk: im Finder verbinden (liegt dann unter /Volumes/…)."))
         v.addWidget(k)
@@ -185,7 +214,11 @@ class EinstellungenSeite(QWidget):
 
     def _ort(self, key):
         pfad = ausgabe.ORTE[key][1]
-        self.pfad.setText(pfad); self._unter("speichern", ort=key, pfad=pfad)
+        self._unter("speichern", ort=key, pfad=pfad)
+        if key == "ablage":
+            from .werkbank import speicher_aus
+            pfad = speicher_aus(self.cfg)["pfad"]
+        self.pfad.setText(pfad); self.pfad.setEnabled(key != "ablage"); self.ordner_waehlen.setEnabled(key != "ablage")
 
     def _ordner(self):
         from .ablage_dienst import pfad_aufloesen

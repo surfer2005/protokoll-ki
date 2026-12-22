@@ -52,7 +52,7 @@ def test_pdf_mit_briefpapier(tmp_path):
                                 date(2026, 12, 21))
         t = pdfium.PdfDocument(str(p))[0].get_textpage().get_text_range()
         for erwartet in ("Muster GmbH · Hafenstraße 6", "Herrn Marcel Nause", "Monitor-Ersatz Katamaran", "Paula Probe",
-                         "Ansprechpartner: Paula Probe", "Telefon: +49 7531 0000", "Datum: 21.12.2026", "Zeile 2", "Seite 1 von 1", "MG"):
+                         "Hafenstraße 6 · 78462 Konstanz", "Tel. +49 7531 0000", "21.12.2026", "Zeile 2", "Seite 1 von 1", "MG"):
             assert erwartet in t, (seite, erwartet)
     # langer Brief → mehrere Seiten, Fußzeile und Seitenzahl auf jeder
     lang = dict(brief.zerlegen(ANTWORT), text="\n\n".join(["Ein Absatz mit etwas Text, damit die Seite voll wird."] * 80))
@@ -65,7 +65,7 @@ def test_speichern_im_ordner_briefe(tmp_path):
     from protokoll_ki.brief_dialog import pdf_speichern
     cfg = {"speichern": {"ort": "lokal", "pfad": str(tmp_path / "Protokolle")}, "verfasser": "Paula Probe", "brief": {"logo_text": "MG"}}
     a = pdf_speichern(brief.zerlegen(ANTWORT), cfg); b = pdf_speichern(brief.zerlegen(ANTWORT), cfg)
-    assert a.parent == tmp_path / "Protokolle" / "Briefe" and a != b and a.is_file() and b.is_file()     # nie überschrieben
+    assert a.parent == tmp_path / "Briefe" and a != b and a.is_file() and b.is_file()     # nie überschrieben
 
 
 def test_brief_im_chatverlauf():
@@ -82,3 +82,122 @@ def test_unterschrift_der_ki_weg():
     assert b["text"].endswith("Mit freundlichen Grüßen")
     assert brief.zerlegen("Betreff: X\n\nHallo,\n\nText.\n\nViele Grüße\n[Dein Name]")["text"].endswith("Viele Grüße")
     assert brief.zerlegen("Betreff: X\n\nHallo,\n\nText.\n\nViele Grüße")["text"].endswith("Viele Grüße")
+
+
+def _lage(pfad, text, n=1):
+    import pypdfium2 as pdfium
+    tp = pdfium.PdfDocument(str(pfad))[0].get_textpage(); s = tp.search(text); r = None
+    for _ in range(n):
+        r = s.get_next()
+    b = tp.get_charbox(r[0])
+    return b[0] / 72 * 25.4, 297 - b[1] / 72 * 25.4                      # links, Grundlinie von oben in mm
+
+
+def test_masse_wie_papiervorlage(tmp_path):
+    """Maße der Papiervorlage (22.12.), ausgemessen."""
+    b = brief.zerlegen(ANTWORT); papier = {"absender": "Muster GmbH · Hafenstraße 6 · 78462 Konstanz", "infos": "Telefon: +49 7531 0000\nE-Mail: a@b.de"}
+    p = brief.pdf_erstellen(b, papier, "Paula Probe", tmp_path / "a.pdf", date(2026, 12, 21))
+    for text, links, oben in (("Muster GmbH", 25, 47.4), ("ib datentechnik", 25, 60.5), ("Paula Probe", 159, 47.4), ("21.12.2026", 181, 75.7)):
+        x, y = _lage(p, text)
+        assert abs(x - links) < 0.8 and abs(y - oben) < 0.4, (text, x, y)
+    # Feineinstellung wirkt, unsinnige Werte bleiben in den Grenzen
+    p = brief.pdf_erstellen(b, {**papier, "links": 22, "anschrift_tiefer": 2, "unterschrift": "10,5"}, "Paula Probe", tmp_path / "b.pdf")
+    x, y = _lage(p, "ib datentechnik"); assert abs(x - 22) < 0.8 and abs(y - 62.5) < 0.4
+    assert _lage(p, "Paula Probe", 2)[1] - _lage(p, "Mit freundlichen")[1] > 14
+    brief.pdf_erstellen(b, {**papier, "links": "x", "unterschrift": 999}, "Paula Probe", tmp_path / "c.pdf")
+
+
+BITTE = "Bitte brief an Thomas halllo Thomas ich komme morgen später zur arbeit fang schonmal auf dem Schiff an"
+
+
+def test_bitte_brief_reicht():
+    """0.1.15: „Bitte Brief an …“ ist gleich ein Brief — kein zweites „Brief schreiben“ nötig."""
+    for t in (BITTE, "Bitte einen Brief an die Firma Muster wegen der Rechnung", "Ich brauche einen Brief an Frau Muster", "bitte Brief",
+              "mach mir einen Brief für Thomas", "Brief: Thomas, ich komme später", "Könntest du einen Brief an Thomas schreiben?"):
+        assert absicht.erkennen(t)["art"] == "brief", t
+    for t in ("Wie lange dauert ein Brief an die Schweiz?", "Der Brief an Thomas ist angekommen", "Ich möchte wissen, was in dem Brief stand",
+              "Was ist ein Brief?", "Bitte lies den Brief", "Kannst du mir sagen, was in dem Brief an Thomas steht?"):
+        assert absicht.erkennen(t)["art"] != "brief", t
+
+
+def test_anrede_und_gruss_bleiben():
+    ki = ("An:\nThomas Muster\nHafenweg 2\n12345 Musterort\n\nBetreff: Verspätung\n\nSehr geehrter Herr Muster,\n\nich komme morgen später. "
+          "Bitte fange schon an.\n\nVielen Dank im Voraus.\n\nViele Grüße")
+    b = brief.nachbessern(brief.zerlegen(ki), BITTE)
+    assert b["text"].startswith("Hallo Thomas,") and "Vielen Dank im Voraus." in b["text"] and b["text"].endswith("Viele Grüße")
+    # ohne Gruß von der KI setzt die App einen; Platzhalter in derselben Zeile fällt weg
+    assert brief.nachbessern(brief.zerlegen(ki.replace("\n\nViele Grüße", "")), BITTE)["text"].endswith("\n\nViele Grüße")
+    assert brief.nachbessern(brief.zerlegen(ki + " [Dein Name]"), BITTE)["text"].endswith("Viele Grüße")
+    # förmlich bleibt förmlich
+    f = brief.nachbessern(brief.zerlegen(ki), "Brief an Herrn Muster, Hallo Herr Muster, bitte Rechnung prüfen")
+    assert f["text"].startswith("Sehr geehrter Herr Muster,")
+    assert brief.nachbessern({"text": "Sehr geehrte Frau Muster,\n\nText."})["text"].endswith("Mit freundlichen Grüßen")
+
+
+def test_ablauf_im_chat_eine_rueckfrage():
+    """Nachricht → höchstens EINE Rückfrage (Anschrift) → Brief."""
+    from protokoll_ki.chatfenster import ChatFenster as C
+    from types import SimpleNamespace as N
+    gesagt, auftraege = [], []
+    f = N(engine_holen=lambda: N(bereit=lambda: True, modell_key="x", chat=lambda n, *a: (auftraege.append(n), ("", 0, 0))[1]), nachrichten=[],
+          _sagen=lambda t, **k: gesagt.append(t), hinweis=N(setText=lambda t: None), verlauf_zeigen=lambda *a: None,
+          bote=N(fertig=N(emit=lambda *a: None), text=N(emit=lambda *a: None), hinweis=N(emit=lambda *a: None)))
+    C.brief_erstellen(f, BITTE)
+    assert len(gesagt) == 1 and "Anschrift" in gesagt[0] and f._brief_wartet == BITTE and not auftraege
+    C.brief_erstellen(f, BITTE + "\nAnschrift des Empfängers:\nThomas Muster Hafenweg 2 12345 Musterort", anschrift_da=True)
+    import time
+    for _ in range(50):
+        if auftraege: break
+        time.sleep(0.02)
+    assert auftraege and "Hafenweg 2" in auftraege[0][1]["content"] and len(gesagt) == 1
+
+
+def test_briefe_neben_protokolle_und_keine_kopien(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from protokoll_ki import brief_dialog as bd, werkbank
+    app = QApplication.instance() or QApplication([]); assert app
+    (tmp_path / "Protokolle").mkdir(); (tmp_path / "Dokumente").mkdir()
+    assert werkbank.briefe_ordner(tmp_path / "Protokolle") == tmp_path / "Briefe"
+    assert werkbank.briefe_ordner(tmp_path / "Dokumente") == tmp_path / "Dokumente" / "Briefe"
+    assert werkbank.briefe_ordner(Path("/Volumes/Protokolle")) == Path("/Volumes/Protokolle/Briefe")         # Netzlaufwerk selbst
+    offen = []; monkeypatch.setattr(bd.macos, "oeffnen", lambda p: offen.append(p))
+    d = bd.BriefDialog(None, brief.zerlegen(ANTWORT), {"speichern": {"ort": "lokal", "pfad": str(tmp_path / "Protokolle")}, "verfasser": "Paula Probe"})
+    d._pdf(); d._pdf()
+    assert len(list((tmp_path / "Briefe").glob("*.pdf"))) == 1 and len(offen) == 2
+    d.brief["betreff"] = "x"; d.betreff.setText("Neuer Betreff"); d._pdf()
+    assert len(list((tmp_path / "Briefe").glob("*.pdf"))) == 2
+
+
+def test_briefe_in_der_ablage_protokolle_oben(tmp_path, monkeypatch):
+    """0.1.15: Protokolle der App bleiben in ihrem Ordner, Briefe kommen in „Briefe“ der Ablage."""
+    from protokoll_ki import werkbank as wb
+    ablage = tmp_path / "Ablage"; ablage.mkdir(); alt = tmp_path / "Protokolle"
+    e = {"ziel_basis": str(ablage), "art_ordner": {"Protokoll": "Protokolle/{Jahr}", "Brief": "Post/{Absender}/{Jahr}-{Monat}"}}
+    monkeypatch.setattr(wb, "_ablage_einstellung", lambda: e)
+    cfg, tag = {"speichern": {"ort": "lokal", "pfad": str(alt)}}, date(2026, 12, 22)
+    assert wb.ordner_fuer(cfg, "Protokoll", tag) == alt and wb.ordner_fuer(cfg, "Brief", tag) == ablage / "Post" / "2026-12"
+    beides = {"speichern": {"ort": "ablage"}}
+    assert wb.ordner_fuer(beides, "Protokoll", tag) == ablage / "Protokolle" / "2026"
+    cloud = {"speichern": {"ort": "icloud", "pfad": str(alt)}}
+    assert wb.ordner_fuer(cloud, "Brief", tag) == tmp_path / "Briefe"
+    e["ziel_basis"] = str(tmp_path / "gibt-es-nicht")                    # keine Ablage
+    assert wb.ordner_fuer(cfg, "Brief", tag) == tmp_path / "Briefe"
+
+
+def test_briefpapier_bleibt_auf_dem_blatt(tmp_path):
+    """Lange Firma/E-Mail, sechs Zeilen Anschrift, Fußzeile, mehrere Seiten, links/rechts, geänderte Abstände: nichts ragt über den Rand."""
+    import pypdfium2 as pdfium
+    lang = {"absender": "Ingenieurbüro Mustermann und Beispiel Partnerschaft mbB · Musterstraße 2 · 12345 Musterort",
+            "infos": "Telefon: +49 170 0000000\nMobil: +49 171 0000000\nE-Mail: vorname.nachname-sehr-lang@beispielfirma-musterland.de"}
+    b = {"anschrift": ["Zweckverband Musterland", "Abteilung Einkauf", "z. Hd. Frau Dr. Muster", "Gebäude 4", "Lange-Muster-Straße 128 a", "12345 Beispielstadt"],
+         "betreff": "Betreff", "text": "Sehr geehrte Frau Muster,\n\n" + "\n\n".join(["Ein Absatz mit Text. " * 12] * 14) + "\n\nMit freundlichen Grüßen"}
+    for i, extra in enumerate(({}, {"infos_seite": "links"}, {"links": 18, "anschrift_tiefer": 6, "unterschrift": 20}, {"links": 30, "fuss": "A\nB\nC"})):
+        p = brief.pdf_erstellen(b, {**lang, **extra}, "Paula Probe", tmp_path / f"{i}.pdf", date(2026, 12, 22))
+        doc = pdfium.PdfDocument(str(p)); assert len(doc) >= 2
+        for s in doc:
+            tp = s.get_textpage(); k = [tp.get_charbox(n) for n in range(tp.count_chars()) if tp.get_text_range(n, 1).strip()]
+            assert max(x[2] for x in k) / 72 * 25.4 < 198.6 and min(x[0] for x in k) / 72 * 25.4 > 17.9, (i, extra)
+        t = doc[0].get_textpage().get_text_range().replace("\r", "").replace("\n", "")
+        assert "nachname-sehr-lang@beispielfirma-musterland.de" in t and "22.12.2026" in t
+        assert _lage(p, "12345 Beispielstadt")[1] < 91.5                # im Fenster des Umschlags
+        assert "Paula Probe" in doc[len(doc) - 1].get_textpage().get_text_range()

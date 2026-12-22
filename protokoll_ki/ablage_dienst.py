@@ -406,7 +406,13 @@ class Ablage:
                 self.melden(f"Modell nicht bereit ({ex}) — erkenne ohne Modell.")
         e = self.z.einstellung()
         basis = pfad_aufloesen(e["ziel_basis"])
-        erk, text = erkennen(pfad, eng.json_fragen if eng else None, self.ocr, basis, eigene=self.eigene())
+        # Der zweite Anlauf (ki_erkennen) holt das Modell neu: es kann inzwischen beim Fenster liegen oder neu gestartet sein
+        versuch = {"n": 0}
+
+        def fragen(system, frage):
+            versuch["n"] += 1
+            return (eng if versuch["n"] == 1 else self.modell_holen()).json_fragen(system, frage)
+        erk, text = erkennen(pfad, fragen if eng else None, self.ocr, basis, eigene=self.eigene())
         if art_vorgabe:                                  # Anhang einer Werbe-Mail → mit in „Werbung“ (Peter 20.12.)
             erk = {**erk, "art": art_vorgabe, "ziel": "", "wie": f"Anhang einer {art_vorgabe}-Mail"}
         if absender_vorgabe:                             # PDF einer Mail: Absender aus dem Mailkopf, nicht vom Lesen (Peter 20.12.:
@@ -619,6 +625,27 @@ class Ablage:
             if len(bleiben) != len(vl):
                 self.z.set("vorschlaege", bleiben); self.stand_schreiben()
             return len(vl) - len(bleiben)
+
+    def noch_einmal(self, vid: str) -> dict | None:
+        """Vorschlag verwerfen und die Datei neu lesen (0.1.15, z. B. nachdem das Modell nicht geantwortet hat)."""
+        with self.z.sperre():
+            vl = self.z.vorschlaege(); x = next((v for v in vl if v["id"] == vid), None)
+            if x is None:
+                return None
+            pfad = Path(x["datei"])
+            if not pfad.is_file():
+                raise FehltFehler(pfad.name)
+            self.z.set("vorschlaege", [v for v in vl if v["id"] != vid])
+            g = self.z.get("gesehen", {}); g.pop(str(pfad), None); self.z.set("gesehen", g)
+        ein = next((e for e in self.z.eingaenge() if e.get("id") == x.get("ein_id")), None) or {
+            "id": x.get("ein_id", ""), "name": x.get("ein", ""), "pfad": str(pfad.parent), "auto": False, "kopie": not x.get("app_datei"), "app": bool(x.get("app_datei"))}
+        neu = self.verarbeiten(ein, pfad)
+        if neu is None:                              # ein anderer liest gerade bzw. Fehler → der alte Vorschlag bleibt stehen
+            with self.z.sperre():
+                vl = self.z.vorschlaege()
+                if not any(v.get("datei") == str(pfad) for v in vl):
+                    vl.insert(0, x); self.z.set("vorschlaege", vl)
+        return neu
 
     def ueberspringen(self, vid: str) -> None:
         with self.z.sperre():

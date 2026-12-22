@@ -1,17 +1,17 @@
 """Fenster „Brief“: Anschrift, Betreff und Text änderbar, dann als PDF auf das Briefpapier (brief.py). Gespeichert im Speicherort der
-Protokolle (Einstellungen → Protokolle → Speichern) im Unterordner „Briefe“; nie überschrieben. Versendet wird nichts."""
+Protokolle (Einstellungen → Protokolle → Speichern) in der Ablage unter „Briefe“ bzw. in „Briefe“ neben „Protokolle“; nie überschrieben. Versendet wird nichts."""
 from pathlib import Path
 
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout
 
 from . import ausgabe, brief, macos
 from .aussehen import primaer, ton
-from .werkbank import brief_aus, speicher_aus
+from .werkbank import brief_aus, ordner_fuer
 
 
 def pdf_speichern(b: dict, cfg: dict) -> Path:
     """Brief → PDF im Ordner „Briefe“ des Speicherorts → Pfad (wirft ausgabe.SpeicherFehler, wenn der Ort fehlt)."""
-    ordner = ausgabe.ziel_ordner(speicher_aus(cfg)["pfad"]) / "Briefe"
+    ordner = ordner_fuer(cfg, "Brief")
     ordner.mkdir(parents=True, exist_ok=True)
     ziel = ausgabe._frei(ordner / brief.dateiname(b))
     return brief.pdf_erstellen(b, brief_aus(cfg), _name(cfg), ziel)
@@ -75,10 +75,14 @@ class BriefDialog(QDialog):
 
     def _pdf(self) -> None:
         self._uebernehmen()
+        # Unverändert noch einmal geklickt → dieselbe Datei öffnen, keine Kopie „(2)“, „(3)“ (0.1.15)
+        stand = repr(({k: v for k, v in self.brief.items() if k not in ("pdf", "pdf_stand")}, brief_aus(self.cfg), _name(self.cfg)))
+        if self.brief.get("pdf_stand") == stand and Path(self.brief.get("pdf") or "").is_file():
+            self.meldung.setText(f"Schon gespeichert: {self.brief['pdf']}"); macos.oeffnen(self.brief["pdf"]); return
         try:
             p = pdf_speichern(self.brief, self.cfg)
         except Exception as ex:  # noqa: BLE001
             self.meldung.setText(f"Das PDF ging nicht: {ex}"); return
-        self.brief["pdf"] = str(p); self.geaendert = True
+        self.brief["pdf"] = str(p); self.brief["pdf_stand"] = stand; self.geaendert = True
         self.meldung.setText(f"Gespeichert: {p}")
         macos.oeffnen(str(p))

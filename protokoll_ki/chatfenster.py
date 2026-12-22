@@ -516,9 +516,9 @@ class ChatFenster(QWidget):
         if text.startswith("\x00brief:") or fehler.startswith("Brief ging nicht"):
             self.laeuft = False; self.hinweis.setText(fehler)
             if text:
-                from .brief import zerlegen as brief_zerlegen
+                from .brief import nachbessern, zerlegen as brief_zerlegen
                 self._sagen("Hier ist der Brief. Prüfe ihn – unter „Ansehen, ändern, als PDF“ kannst du alles ändern und ihn auf das "
-                            "Briefpapier setzen.", brief=brief_zerlegen(text.split(":", 1)[1]))
+                            "Briefpapier setzen.", brief=nachbessern(brief_zerlegen(text.split(":", 1)[1]), *getattr(self, "_brief_bitte", ())))
                 from PySide6.QtCore import QTimer
                 nr = str(len(self.nachrichten) - 1)
                 QTimer.singleShot(0, lambda: self.brief_oeffnen(nr))     # gleich das Brief-Fenster mit Vorschau (0.1.13)
@@ -939,14 +939,16 @@ class ChatFenster(QWidget):
         if not engine or (not engine.bereit() and not modelle.auf_dem_mac(f"llm:{engine.modell_key}")):
             self._sagen("Dafür brauche ich das Modell – es liegt noch nicht auf diesem Mac (Einstellungen → Allgemein → Modelle)."); return
         q = mailnotiz.quelle(self.nachrichten, bitte)
-        if not q and len(bitte) < 40:
+        if not q and len(bitte.split()) <= 5:
             self._sagen("An wen geht der Brief und worum geht es? Schreib ein paar Stichworte (Empfänger mit Anschrift, Anliegen) – "
                         "dann sag „Brief schreiben“."); return
         if not anschrift_da and not brief.hat_anschrift(q + "\n" + bitte):
             # Ablauf (0.1.13): fehlt die Anschrift, zuerst danach fragen — dann schreibt die KI, dann öffnet das Brief-Fenster
             self._brief_wartet = bitte
-            self._sagen("An welche Anschrift geht der Brief? Schreib sie hier hinein (Firma oder Name, Straße und Hausnummer, PLZ und Ort)."); return
+            self._sagen("An welche Anschrift geht der Brief? Schreib sie hier hinein (Firma oder Name, Straße und Hausnummer, PLZ und Ort) "
+                        "oder schreib „ohne Anschrift“. Den Rest habe ich schon."); return
         nachr = brief.auftrag(q, bitte)
+        self._brief_bitte = (bitte, q if len(q) <= 1500 else "")      # für Anrede und Gruß danach (brief.nachbessern)
         self.laeuft = True; self.hinweis.setText("Die KI auf diesem Mac schreibt den Brief …"); self.verlauf_zeigen("")
 
         def los():

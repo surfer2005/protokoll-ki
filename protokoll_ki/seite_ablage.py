@@ -60,10 +60,12 @@ def verlauf_detail(h: dict) -> str:
 class AblageSeite(QWidget):
     eingaenge_geaendert = Signal()
     _versprochen = Signal(str, str)          # (Pfad, Fehler) — aus Mail/Outlook gezogene Mail, aus dem Faden von macOS
+    neu_gelesen = Signal()                   # „Noch einmal lesen“ fertig (aus dem Faden) → Liste neu
     fortschritt = Signal(str)                # was gerade mit Hineingezogenem passiert → Fläche „Hierher ziehen“ (Peter 20.12.)
 
     def __init__(self, ablage, wer: str = ""):
         super().__init__()
+        self.neu_gelesen.connect(lambda: self.auffrischen())
         self.a = ablage
         self.wer = wer
         self.edit = None
@@ -248,11 +250,25 @@ class AblageSeite(QWidget):
             ae = QPushButton("Ziel ändern"); ae.clicked.connect(lambda _=False, x=x: (setattr(self, "edit", x["id"]), self.auffrischen()))
             ue = QPushButton("Liegen lassen" if d else "Überspringen"); ue.clicked.connect(lambda _=False, x=x: (self.a.ueberspringen(x["id"]), self.auffrischen()))
             an = QPushButton("Datei ansehen"); an.clicked.connect(lambda _=False, x=x: self._ansehen(x["datei"]))
-            for w_ in (b, ae, ue, an):
+            nl = QPushButton("Noch einmal lesen"); nl.clicked.connect(lambda _=False, x=x, kn=nl: self._noch_einmal(x, kn))
+            for w_ in ((b, ae, ue, an) if d else (b, nl, ae, ue, an)):
                 z.addWidget(w_)
             z.addStretch(); kv.addLayout(z)
             self.vs_lay.addWidget(k)
         self.vs_lay.addStretch()
+
+    def _noch_einmal(self, x, knopf):
+        import threading
+        knopf.setEnabled(False); knopf.setText("Wird gelesen …")
+
+        def los():
+            try:
+                self.a.noch_einmal(x["id"])
+            except Exception as ex:  # noqa: BLE001
+                from .fehlerprotokoll import ausnahme
+                ausnahme("Noch einmal lesen", ex); self.a.melden(f"{Path(x['datei']).name}: {ex}")
+            self.neu_gelesen.emit()
+        threading.Thread(target=los, daemon=True).start()
 
     def _ansehen(self, p):
         from . import macos

@@ -14,8 +14,14 @@ MAILNOTIZ = re.compile(r"mail[- ]?notiz|(e-?)?mail\s+(schreiben|erstellen|entwer
                        r"(schreib|erstell|entwirf|verfass|mach)\w*\s+(mir\s+)?(eine|ne|'ne)?\s*(kurze\s+)?(e-?)?mail", re.I)
 BRIEF = re.compile(r"\bbrief\b.*\b(schreiben|erstellen|entwerfen|verfassen|aufsetzen)\b|"
                    r"(schreib|erstell|entwirf|verfass|setz)\w*\s+(mir\s+)?(einen|nen|'nen)?\s*brief\b", re.I)
-BRIEF_ANFANG = re.compile(r"\s*(bitte\s+)?(kannst du\s+(mir\s+)?)?(schreib|erstell|entwirf|verfass|setz)\w*\s+(bitte\s+)?(mir\s+)?"
-                          r"(einen|nen|'nen)?\s*brief\b|\s*brief\s+(an|für)\b", re.I)
+_EINEN = r"((einen|nen|'nen|ein)\s+)?((kurzen|förmlichen|netten|formellen)\s+)?"
+BRIEF_ANFANG = re.compile(r"\s*(bitte\s+)?(kannst du\s+(mir\s+)?)?(schreib|erstell|entwirf|verfass|setz|mach)\w*\s+(bitte\s+)?(mir\s+)?"
+                          + _EINEN + r"brief\b|"
+                          # 0.1.15: „Bitte Brief an Thomas …“, „ich brauche einen Brief an …“, „Brief: …“ — ohne „schreib“ gleich ein Brief
+                          r"\s*(bitte\s+|(ich\s+)?(brauche?|möchte|will|hätte\s+gern(e)?)\s+)?(mir\s+)?" + _EINEN + r"brief(\s+(an|für)\b|\s*:)|"
+                          r"\s*bitte\s+" + _EINEN + r"brief\s*[.!]?\s*$", re.I)
+# „Kannst du einen Brief an Thomas schreiben?“ ist trotz Fragezeichen eine Bitte
+BRIEF_FRAGE = re.compile(r"\s*(bitte\s+)?(kannst|könntest|würdest|magst)\s+du\b.*\bbrief\s+(an|für)\b.*\b(schreiben|erstellen|entwerfen|verfassen|aufsetzen|machen)\s*\?", re.I)
 PROTOKOLL = re.compile(r"protokoll|notiz|niederschrift|minutes", re.I)
 VERSENDEN = re.compile(r"schick|versend|verschick|send", re.I)
 EINGANG = re.compile(r"reingekommen|hereingekommen|eingang|abgelegt|eingegangen", re.I)
@@ -35,7 +41,7 @@ def erkennen(text: str) -> dict:
     n = len(t.split())
     # 0.1.14 (22.12.): „Schreib einen Brief an Herrn …, dass ich morgen erst wieder zur Arbeit komme“ (14 Wörter) ging an den
     # Chat — eine Brief-Bitte trägt ihren Inhalt mit und ist deshalb oft lang. Beginnt die Nachricht mit der Bitte, ist es immer ein Brief.
-    if BRIEF_ANFANG.match(t) and not t.endswith("?"):
+    if BRIEF_ANFANG.match(t) and not t.endswith("?") or BRIEF_FRAGE.match(t):
         return {"art": "brief"}
     if n > MAX_WOERTER:
         return {"art": "chat"}
