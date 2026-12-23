@@ -13,7 +13,6 @@ import html
 import json
 import re
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,6 +22,7 @@ from PySide6.QtGui import QDesktopServices, QIcon, QTextDocument
 from PySide6.QtWidgets import (QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QTextBrowser,
                                QToolButton, QVBoxLayout, QWidget)
 
+from .umgebung import neue_datei
 from . import verlauf
 from .aussehen import farbe, symbol, ton
 from . import absicht
@@ -661,7 +661,7 @@ class ChatFenster(QWidget):
         """Ein Stück abspielen (macOS afplay) — kehrt nach dem Ende zurück; angehalten → sofort."""
         if lauf != self._vorlese_lauf:
             return
-        datei = Path(tempfile.mkstemp(suffix=".wav")[1]); datei.write_bytes(wav)
+        datei = neue_datei(suffix=".wav"); datei.write_bytes(wav)
         try:
             self.abspielen = subprocess.Popen(["afplay", str(datei)])
             self.abspielen.wait()

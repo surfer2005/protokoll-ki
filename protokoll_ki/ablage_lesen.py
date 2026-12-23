@@ -1,6 +1,6 @@
 """Ablage: Datei lesen und erkennen.
 
-Lesen: PDF mit Textebene → Text direkt (pdfium); PDF ohne Text und Bilder → Apples Texterkennung (Vision, auf diesem Mac).
+Lesen: PDF mit Textebene → Text direkt (pdfium); eingescannte PDF (auch mit Text vom Scanner), PDF ohne Text und Bilder → Apples Texterkennung (Vision, auf diesem Mac).
 Erkennen: das Antwortmodell bekommt den Text und gibt JSON zurück {art, absender, datum, nummer, betrag, sicher, wie, ziel}.
 Ist kein Modell bereit, gibt `regeln_erkennen()` eine vorsichtige Erkennung aus festen Mustern (Sicherheit höchstens 60 % → nie
 automatisch, nur Vorschlag). Regeln des Nutzers gehen ohnehin vor (ablage.entscheiden)."""
@@ -32,6 +32,26 @@ def pdf_text(pfad: Path, seiten: int = 3) -> str:
             doc.close()
 
 
+def ist_scan(pfad: Path) -> bool:
+    """Eingescannte Seite (ein Bild füllt sie aus) mit unsichtbarem Text vom Scanner? Dessen Texterkennung ist oft schlecht
+    („Benzslraße“, „lelefon“, 23.12.) → die Ablage liest solche Seiten selbst. Geprüft wird die erste Seite."""
+    import pypdfium2 as pdfium
+    from pypdfium2 import raw
+    from .seite import PDFIUM_SPERRE
+    with PDFIUM_SPERRE:
+        doc = pdfium.PdfDocument(str(pfad))
+        try:
+            s = doc[0]
+            b, h = s.get_size()
+            bedeckt = 0.0
+            for o in s.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE], max_depth=3):
+                l, u, r, ob = o.get_bounds() if hasattr(o, "get_bounds") else o.get_pos()
+                bedeckt += max(0.0, min(r, b) - max(l, 0)) * max(0.0, min(ob, h) - max(u, 0))
+            return b * h > 0 and bedeckt >= 0.7 * b * h        # Summe: manche Scanner legen die Seite in Streifen ab
+        finally:
+            doc.close()
+
+
 def pdf_seiten_png(pfad: Path, seiten: int = 2) -> list[bytes]:
     import io
     import pypdfium2 as pdfium
@@ -56,10 +76,15 @@ def text_lesen(pfad: Path, ocr=None) -> str:
             t = pdf_text(pfad)
         except Exception:  # noqa: BLE001
             t = ""
-        if len(t.strip()) >= 30 or ocr is None:
+        try:
+            scan = ocr is not None and ist_scan(pfad)
+        except Exception:  # noqa: BLE001
+            scan = False
+        if ocr is None or (len(t.strip()) >= 30 and not scan):
             return t
         try:
-            return "\n".join(ocr(p) for p in pdf_seiten_png(pfad))
+            neu = "\n".join(ocr(p) for p in pdf_seiten_png(pfad))
+            return neu if len(neu.strip()) >= 30 or len(neu.strip()) >= len(t.strip()) else t
         except Exception:  # noqa: BLE001
             return t
     from . import dokumente_lesen
@@ -75,6 +100,27 @@ def text_lesen(pfad: Path, ocr=None) -> str:
         except Exception:  # noqa: BLE001
             return ""
     return ""
+
+
+def seitenbild(pfad: Path) -> bytes | None:
+    """Erste Seite als Bild (längste Seite 1600 px), wenn sie eingescannt bzw. fotografiert ist — sonst None (echter Text genügt)."""
+    import io
+    from PIL import Image, ImageOps
+    pfad = Path(pfad)
+    try:
+        if pfad.suffix.lower() == ".pdf":
+            if not ist_scan(pfad):
+                return None
+            im = Image.open(io.BytesIO(pdf_seiten_png(pfad, 1)[0]))
+        elif pfad.suffix.lower() in BILDER:
+            im = ImageOps.exif_transpose(Image.open(pfad))
+        else:
+            return None
+        im = im.convert("RGB"); im.thumbnail((1600, 1600))
+        buf = io.BytesIO(); im.save(buf, "PNG")
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def regeln_erkennen(text: str) -> dict:
@@ -119,7 +165,7 @@ def anweisung(ordner: list[str]) -> str:
             "im Text steht, sonst leer. "
             f"art ist genau eines von: {', '.join(ARTEN)}. {ART_HINWEIS} absender = Firma/Person, von der das Dokument kommt (nicht der Empfänger). "
             "Was nicht sicher lesbar ist, als \"?\" angeben; nichts erfinden. sicher = wie sicher du dir bei art, absender und datum "
-            f"bist (Handschrift/kaum lesbar → unter 60). Vorhandene Unterordner der Ablage: {vorhanden}.")
+            f"bist (geraten oder kaum lesbar → unter 60). Vorhandene Unterordner der Ablage: {vorhanden}.")
 
 
 def ki_erkennen(text: str, json_fragen, ordner: list[str]) -> dict:
@@ -131,6 +177,32 @@ def ki_erkennen(text: str, json_fragen, ordner: list[str]) -> dict:
         import time
         time.sleep(2)
         roh = json_fragen(anweisung(ordner[:15]), "Dokumenttext:\n" + text[:2000])
+    return _antwort_lesen(roh, ordner)
+
+
+def bild_erkennen(png: bytes, text: str, bild_fragen, ordner: list[str]) -> dict:
+    """Seite als BILD ansehen lassen, die Texterkennung nur als Hilfe (23.12.: Handschrift blieb bei ~45 %, weil das Modell nur den
+    lückenhaften Text bekam). bild_fragen(png, aufgabe) → Antwort (engine.Engine.fragen). Bestätigt der erkannte Text weder Absender
+    noch Datum noch Nummer, bleibt es unter der Schwelle — dann legt die App nie von selbst ab."""
+    aufgabe = (anweisung(ordner) + "\n\nLies die Seite im Bild selbst, auch Handschrift. Texterkennung derselben Seite (kann viele Lesefehler "
+               "enthalten, nur als Hilfe):\n" + (str(text or "").replace("\x00", " ")[:2500] or "(nichts erkannt)"))
+    e = _antwort_lesen(bild_fragen(png, aufgabe), ordner)
+    e["wie"] = "KI (Bild): " + e["wie"].removeprefix("KI: ")
+    if e["sicher"] >= SICHER_AB and not belegt(e, text):
+        e["sicher"] = SICHER_AB - 5
+        e["wie"] += " · nur im Bild gelesen, bitte prüfen"
+    return e
+
+
+def belegt(e: dict, text: str) -> bool:
+    """Steht Datum, Nummer oder ein Wort des Absenders (ab 4 Buchstaben) auch im Text der Texterkennung?"""
+    t = str(text or "").lower()
+    worte = [w for w in re.findall(r"[a-zäöüß]{4,}", str(e.get("absender") or "").lower()) if w not in ("gmbh", "firma", "herr", "frau")]
+    nr = str(e.get("nummer") or "").lower()
+    return any(w in t for w in worte) or (len(nr) >= 3 and nr in t) or (len(str(e.get("datum"))) == 10 and str(e["datum"]) in t)
+
+
+def _antwort_lesen(roh: str, ordner: list[str]) -> dict:
     d = json_finden(roh) or {}
     art = str(d.get("art") or "?").strip()
     if art not in ARTEN:
@@ -260,21 +332,40 @@ def absender_pruefen(erk: dict, pfad, eigene: list[str] | None = None) -> dict:
     return e
 
 
-def erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None, eigene: list[str] | None = None) -> tuple[dict, str]:
+def erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None, eigene: list[str] | None = None,
+             bild_fragen=None) -> tuple[dict, str]:
     """→ (Erkennung, Text). Ohne Modell (json_fragen None oder Fehler) die vorsichtige Erkennung. eigene = Firma/Name aus „Meine
     Angaben“ — nie als Partner (absender_pruefen)."""
-    erk, text = _erkennen(pfad, json_fragen, ocr, ziel_basis)
+    erk, text = _erkennen(pfad, json_fragen, ocr, ziel_basis, bild_fragen)
     return absender_pruefen(erk, pfad, eigene), text
 
 
-def _erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None) -> tuple[dict, str]:
+def _erkennen(pfad: Path, json_fragen=None, ocr=None, ziel_basis: Path | None = None, bild_fragen=None) -> tuple[dict, str]:
     text = text_lesen(pfad, ocr)
+    ordner = unterordner(ziel_basis) if ziel_basis else []
+
+    def im_bild(bisher: dict | None) -> dict | None:
+        """Unsicher oder ohne Text: dieselbe Seite noch einmal als Bild → das bessere Ergebnis (None = kein Bild bzw. nicht besser)."""
+        png = seitenbild(pfad) if bild_fragen is not None else None
+        if not png:
+            return None
+        try:
+            e = bild_erkennen(png, text, bild_fragen, ordner)
+        except Exception as ex:  # noqa: BLE001 — das Ergebnis aus dem Text gilt weiter
+            from .fehlerprotokoll import ausnahme
+            ausnahme(f"Ablage (Bild): {Path(pfad).name}", ex)
+            return None
+        return e if e["art"] != "?" and (bisher is None or e["sicher"] >= bisher["sicher"]) else None
     if not text.strip():
+        e = im_bild(None)
+        if e:
+            return e, ""
         return ({"art": "?", "absender": "?", "datum": "?", "nummer": "", "betrag": "", "sicher": 20,
                  "wie": "kein Text lesbar – bitte selbst zuordnen"}, "")
     if json_fragen is not None:
         try:
-            return ki_erkennen(text, json_fragen, unterordner(ziel_basis) if ziel_basis else []), text
+            e = ki_erkennen(text, json_fragen, ordner)
+            return (im_bild(e) or e) if e["sicher"] < SICHER_AB else e, text
         except Exception as ex:  # noqa: BLE001
             e = regeln_erkennen(text)
             from .fehlerprotokoll import ausnahme

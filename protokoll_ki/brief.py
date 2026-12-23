@@ -14,7 +14,7 @@ SYSTEM = ("Du schreibst einen sachlichen Geschäftsbrief auf Deutsch aus den Ang
           "Betreff: <kurzer Betreff>\n\n<Anrede>,\n\n<Text des Briefes>\n\n<Grußformel>\n\n"
           "Regeln: nur was in den Angaben steht, nichts erfinden — fehlt etwas (Anschrift, Datum, Betrag), schreib es als [ … ] in eckigen "
           "Klammern. Übernimm die Anrede des Nutzers: schreibt er „Hallo Thomas“ oder duzt er, dann „Hallo Thomas,“ und durchgehend du; sonst "
-          "„Sehr geehrte …“ und durchgehend Sie. Keine Unterschrift und keinen Namen unter den Gruß (setzt die App). Kein Markdown, keine Einleitung wie „Hier ist …“.")
+          "„Sehr geehrte …“ und durchgehend Sie. Der Brief endet mit der Grußformel (z. B. „Viele Grüße“): danach nichts mehr, keine Unterschrift, kein Name, kein „Dein …“. Kein Markdown, keine Einleitung wie „Hier ist …“.")
 
 
 def hat_anschrift(text: str) -> bool:
@@ -25,7 +25,23 @@ def hat_anschrift(text: str) -> bool:
     return bool(re.search(r"(?i)\b[\wäöüß.-]*(stra(ß|ss)e|str\.|weg|platz|allee|gasse|ring|damm|ufer)\s+\d+\s*[a-z]?\b", t))
 
 
+STRASSE_ZAHLEN = re.compile(r"(?i)([\wäöüß.-]*(?:stra(?:ß|ss)e|str\.|weg|platz|allee|gasse|ring|damm|ufer))\s+(\d[\d\s.,]*\d)(\s*,?\s+)(?-i:(?=[A-ZÄÖÜ][a-zäöüß]))")
+
+
+def anschrift_richten(text: str) -> str:
+    """Diktierte Anschrift: das Diktat reißt Hausnummer und PLZ auseinander („Bergstraße 1234 5,6 Musterort“, 23.12.) → die letzten
+    fünf Ziffern sind die PLZ, der Rest die Hausnummer. Saubere Angaben („Weg 12, 12345 Ort“, „Weg 12 8280 Ort“) bleiben unverändert."""
+    def neu(m):
+        z = m.group(2)
+        ziffern = re.sub(r"\D", "", z)
+        if re.fullmatch(r"\d{1,4}\s*[, ]\s*\d{4,5}", z) or not 6 <= len(ziffern) <= 9:
+            return m.group(0)
+        return f"{m.group(1)} {ziffern[:-5]}, {ziffern[-5:]} "
+    return STRASSE_ZAHLEN.sub(neu, str(text or ""))
+
+
 def auftrag(quelle: str, bitte: str, heute: date | None = None) -> list[dict]:
+    quelle, bitte = anschrift_richten(quelle), anschrift_richten(bitte)
     d = heute or date.today()
     from .gespraech import WOCHENTAG
     zeit = (f" Heute ist {WOCHENTAG[d.weekday()]}, der {d:%d.%m.%Y}; ein Datum ohne Jahr meint das nächste kommende. "
@@ -112,6 +128,13 @@ def anrede_gewuenscht(*texte: str) -> str:
     return ""
 
 
+DEIN_SCHLUSS = re.compile(r"\n\s*((?:Dein|Ihr|Euer)e?[ \t]+[A-ZÄÖÜ][\w.\-]*(?:[ \t]+[A-ZÄÖÜ][\w.\-]*){0,2})[.,!]?\s*$")
+
+
+def _wort(t: str) -> str:
+    return re.sub(r"[^a-zäöüß ]", "", re.sub(r"\s+", " ", t.lower())).strip()
+
+
 def nachbessern(b: dict, *texte: str) -> dict:
     """Nach dem Zerlegen (0.1.15): Anrede wie vom Nutzer geschrieben (die KI machte aus „Hallo Thomas“ ein „Sehr geehrter Herr Mayer“
     und schrieb darunter weiter mit „du“), und nie ein Brief ohne Grußformel."""
@@ -121,10 +144,17 @@ def nachbessern(b: dict, *texte: str) -> dict:
     if wunsch and i is not None and re.match(r"(?i)\s*(sehr\s+geehrte|guten\s+tag)", zeilen[i]):
         zeilen[i] = wunsch; text = "\n".join(zeilen)
     text = re.sub(r"[ \t]*\[[^\]\n]*name[^\]\n]*\]\s*$", "", text, flags=re.I).rstrip()     # „Viele Grüße [Dein Name]“
+    # „Deine App“ als Schluss: hat die KI erfunden (23.12.) → weg. Hat der Nutzer „Dein Papa“ selbst gesagt, bleibt es, unter dem Gruß.
+    schluss = ""
+    m = DEIN_SCHLUSS.search(text)
+    if m:
+        text = text[:m.start()].rstrip()
+        if _wort(m.group(1)) in _wort(" ".join(str(t or "") for t in texte)):
+            schluss = "\n" + m.group(1).strip()
     if text and not any(ist_gruss(z) for z in text.splitlines()[-3:]):
         locker = i is not None and not re.match(r"(?i)\s*(sehr\s+geehrte|guten\s+tag)", zeilen[i])
         text += "\n\n" + ("Viele Grüße" if locker else "Mit freundlichen Grüßen")
-    return {**b, "text": text}
+    return {**b, "text": text + schluss}
 
 
 def dateiname(b: dict, heute: date | None = None) -> str:

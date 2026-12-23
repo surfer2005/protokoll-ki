@@ -204,3 +204,27 @@ def test_briefpapier_bleibt_auf_dem_blatt(tmp_path):
         assert "nachname-sehr-lang@beispielfirma-musterland.de" in t and "22.12.2026" in t
         assert _lage(p, "12345 Beispielstadt")[1] < 91.5                # im Fenster des Umschlags
         assert "Paula Probe" in doc[len(doc) - 1].get_textpage().get_text_range()
+
+
+def test_diktierte_anschrift_wird_gerichtet():
+    r = brief.anschrift_richten
+    assert r("Stefan Muster, Bergstraße 1234 5,6 Musterort") == "Stefan Muster, Bergstraße 1, 23456 Musterort"
+    assert r("Bergstraße 12 34 567 Musterort") == "Bergstraße 12, 34567 Musterort"
+    for gut in ("Hafenweg 2 12345 Musterort", "Hafenweg 12, 12345 Musterort", "Seeweg 12, 8280 Musterdorf", "Bergstraße 12 bei Musterort",
+                "Wir treffen uns am 12. 10. 2026 Bitte", "Hafenweg 2, Musterort"):
+        assert r(gut) == gut
+    n = brief.auftrag("", "Brief\nAnschrift des Empfängers:\nA. Muster, Bergstraße 1234 5,6 Musterort")
+    assert "Bergstraße 1, 23456 Musterort" in n[1]["content"]
+
+
+def test_deine_app_ist_keine_unterschrift():
+    """23.12.: Diktat „Hallo …, bitte mach deine Hausaufgaben“ → die KI schloss mit „Deine App“, darunter setzte die App noch „Viele Grüße“."""
+    b = {"anschrift": ["Anna Muster"], "betreff": "Hausaufgaben", "text": "Hallo Anna,\n\nbitte mach deine Aufgaben.\n\nDeine App"}
+    assert brief.nachbessern(b, "Brief an Anna Muster, hallo Anna, bitte mach deine Aufgaben")["text"] == "Hallo Anna,\n\nbitte mach deine Aufgaben.\n\nViele Grüße"
+    papa = {**b, "text": b["text"].replace("Deine App", "Dein Papa")}
+    assert brief.nachbessern(papa, "Hallo Anna, bitte mach deine Aufgaben. Dein Papa")["text"].endswith("Viele Grüße\nDein Papa")
+    assert brief.nachbessern({**b, "text": "Hallo Anna,\n\nbis bald.\n\nViele Grüße\nDeine App"}, "Hallo Anna, bis bald")["text"].endswith("bis bald.\n\nViele Grüße")
+
+
+def test_diktierte_anschrift_hausnummer_einstellig():
+    assert brief.anschrift_richten("Anna Muster, Bergstraße 2123 4,5 Musterort").endswith("Bergstraße 2, 12345 Musterort")

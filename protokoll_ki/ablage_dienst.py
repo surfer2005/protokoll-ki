@@ -412,7 +412,11 @@ class Ablage:
         def fragen(system, frage):
             versuch["n"] += 1
             return (eng if versuch["n"] == 1 else self.modell_holen()).json_fragen(system, frage)
-        erk, text = erkennen(pfad, fragen if eng else None, self.ocr, basis, eigene=self.eigene())
+
+        def bild_fragen(png, aufgabe):                   # Handschrift/schlechter Scan: die Seite selbst ansehen (dauert länger)
+            return self.modell_holen().fragen(png, aufgabe, 400)[0]
+        erk, text = erkennen(pfad, fragen if eng else None, self.ocr, basis, eigene=self.eigene(),
+                             bild_fragen=bild_fragen if eng is not None and hasattr(eng, "fragen") else None)
         if art_vorgabe:                                  # Anhang einer Werbe-Mail → mit in „Werbung“ (Peter 20.12.)
             erk = {**erk, "art": art_vorgabe, "ziel": "", "wie": f"Anhang einer {art_vorgabe}-Mail"}
         if absender_vorgabe:                             # PDF einer Mail: Absender aus dem Mailkopf, nicht vom Lesen (Peter 20.12.:

@@ -18,11 +18,11 @@ import os
 import shutil
 import sys
 import subprocess
-import tempfile
 import threading
 import time
 from pathlib import Path
 
+from .umgebung import neue_datei
 from .einstellungen import ORDNER
 from . import netzwache
 from .umgebung import UV_ENV, SprecherFehler, antwort_lesen, ordner_bytes, saetze, uv_holen
@@ -261,7 +261,7 @@ class QwenSprecher:
         mitgeliefert_uebernehmen(art)
         if not ziel.exists():
             fortschritt(f"Eingebaute Stimme ({'Frau' if art == 'weiblich' else 'Mann'}) wird einmal erzeugt …")
-            tmp = Path(tempfile.mkstemp(suffix=".wav", dir=STIMMEN)[1])
+            tmp = neue_datei(suffix=".wav", dir=STIMMEN)
             try:
                 self._auftrag({"art": "entwurf", "text": REFERENZSATZ, "beschreibung": EINGEBAUT[art], "sprache": SPRACHE.get(sprache, "german"), "ziel": str(tmp)})
                 tmp.replace(ziel)
@@ -276,7 +276,7 @@ class QwenSprecher:
             return 0.0
         beginn = time.monotonic()
         ref, ref_text = self.eingebaute_stimme(eingebaut, sprache, fortschritt)
-        ziel = Path(tempfile.mkstemp(suffix=".wav", dir=QWEN)[1])
+        ziel = neue_datei(suffix=".wav", dir=QWEN)
         try:
             self._auftrag({"saetze": [AUFWAERM_SATZ], "sprache": SPRACHE.get(sprache, "german"), "stimme": ref, "ref_text": ref_text,
                            "temperatur": None, "ziel": str(ziel)})
@@ -297,7 +297,7 @@ class QwenSprecher:
                 ref = stimme_pfad
             else:
                 ref, ref_text = self.eingebaute_stimme(eingebaut, sprache, fortschritt)
-            ziel = Path(tempfile.mkstemp(suffix=".wav", dir=QWEN)[1])
+            ziel = neue_datei(suffix=".wav", dir=QWEN)
             try:
                 stuecke = saetze(sprechtext(text) if sprache == "de" else text)
                 r = self._auftrag({"saetze": stuecke, "sprache": SPRACHE.get(sprache, "german"), "stimme": ref, "ref_text": ref_text,
